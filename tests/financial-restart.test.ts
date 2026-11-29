@@ -13,6 +13,7 @@ export function testFinancialPersistentRestart() {
   let secondDb: ReturnType<typeof openFinancialDatabase> | undefined;
   let reopenedDb: ReturnType<typeof openFinancialDatabase> | undefined;
   let finalDb: ReturnType<typeof openFinancialDatabase> | undefined;
+  let auditDb: ReturnType<typeof openFinancialDatabase> | undefined;
 
   try {
     firstDb = openFinancialDatabase(filename);
@@ -98,11 +99,54 @@ export function testFinancialPersistentRestart() {
     console.log('✓ Draft, idempotency key and PENDING reservation survive database close/reopen.');
     console.log('✓ Separate SQLite connections cannot reserve the same available funds twice.');
     console.log('✓ SUCCEEDED state, balanced ledger and wallet projections survive restart.');
+
+    finalRepository.refundInternalTransfer(firstDraft.id, 'user-a', 'Restart durability audit test');
+    finalDb.close();
+    finalDb = undefined;
+
+    auditDb = openFinancialDatabase(filename);
+    const auditRepository = new FinancialRepository(auditDb);
+    assert.equal(auditRepository.getTransactionForUser(firstDraft.id, 'user-a')?.status, 'REFUNDED');
+    const refundAudit = auditDb.prepare(
+      "SELECT event_type, actor_user_id, reason, reversal_batch_id, original_batch_id, amount_minor, currency FROM financial_audit_events WHERE transaction_id = ?"
+    ).get(firstDraft.id) as {
+      event_type:string;actor_user_id:string;reason:string;reversal_batch_id:string;
+      original_batch_id:string;amount_minor:number;currency:string;
+    };
+    assert.equal(refundAudit.event_type, 'INTERNAL_TRANSFER_REFUNDED');
+    assert.equal(refundAudit.actor_user_id, 'user-a');
+    assert.equal(refundAudit.reason, 'Restart durability audit test');
+    assert.equal(refundAudit.amount_minor, 6000);
+    assert.equal(refundAudit.currency, 'USD');
+    assert.equal(refundAudit.reversal_batch_id.startsWith('lb_'), true);
+    assert.equal(refundAudit.original_batch_id.startsWith('lb_'), true);
+    assert.throws(
+      () => auditDb!.prepare("UPDATE financial_audit_events SET reason = 'tampered' WHERE transaction_id = ?").run(firstDraft.id),
+      /financial audit events are immutable/,
+    );
+    assert.throws(
+      () => auditDb!.prepare("DELETE FROM financial_audit_events WHERE transaction_id = ?").run(firstDraft.id),
+      /financial audit events are immutable/,
+    );
+    const refundedBalances = auditDb.prepare(
+      "SELECT id, internal_balance_minor, pending_debits_minor FROM wallets WHERE id IN ('restart-source', 'restart-destination') ORDER BY id"
+    ).all() as Array<{id:string;internal_balance_minor:number;pending_debits_minor:number}>;
+    assert.deepEqual(refundedBalances, [
+      { id: 'restart-destination', internal_balance_minor: 0, pending_debits_minor: 0 },
+      { id: 'restart-source', internal_balance_minor: 10000, pending_debits_minor: 0 },
+    ]);
+    const reversals = auditDb.prepare(
+      "SELECT COUNT(*) AS count FROM ledger_batches WHERE transaction_id = ? AND batch_type = 'REVERSAL' AND posted_at IS NOT NULL"
+    ).get(firstDraft.id) as {count:number};
+    assert.equal(reversals.count, 1);
+    console.log('✓ Refund and append-only audit event survive database restart.');
+    console.log('✓ Audit event UPDATE and DELETE are blocked by SQLite triggers.');
   } finally {
     firstDb?.close();
     secondDb?.close();
     reopenedDb?.close();
     finalDb?.close();
+    auditDb?.close();
     rmSync(directory, { recursive: true, force: true });
   }
 }
