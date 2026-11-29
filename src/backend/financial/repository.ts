@@ -714,6 +714,14 @@ export class FinancialRepository {
       ).run(now, transactionId, requesterUserId);
       if (changed.changes !== 1) throw new Error('Transaction could not enter REFUNDED after reversal posting.');
 
+      this.sql.prepare(
+        'INSERT INTO financial_audit_events (id, transaction_id, event_type, actor_user_id, org_id, reason, reversal_batch_id, original_batch_id, amount_minor, currency, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        'fa_' + randomUUID(), transactionId, 'INTERNAL_TRANSFER_REFUNDED',
+        requesterUserId, row.org_id, safeReason, reversalId, original.id,
+        row.amount_minor, row.currency, now,
+      );
+
       this.sql.exec('COMMIT');
       const refunded = this.readTransactionRow(transactionId);
       if (!refunded) throw new Error('Refunded transaction could not be reloaded.');
