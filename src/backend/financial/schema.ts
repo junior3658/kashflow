@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export type FinancialDatabase = InstanceType<typeof Database>;
 
-export const FINANCIAL_SCHEMA_VERSION = 7;
+export const FINANCIAL_SCHEMA_VERSION = 8;
 
 const schema = String.raw`
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -173,6 +173,67 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
   FOREIGN KEY (batch_id, currency) REFERENCES ledger_batches(id, currency),
   FOREIGN KEY (account_id, currency) REFERENCES ledger_accounts(id, currency)
 );
+
+
+CREATE TABLE IF NOT EXISTS financial_audit_events (
+  id TEXT PRIMARY KEY,
+  transaction_id TEXT NOT NULL REFERENCES transactions(id),
+  event_type TEXT NOT NULL CHECK (event_type IN ('INTERNAL_TRANSFER_REFUNDED')),
+  actor_user_id TEXT NOT NULL,
+  org_id TEXT,
+  reason TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 250),
+  reversal_batch_id TEXT NOT NULL UNIQUE REFERENCES ledger_batches(id),
+  original_batch_id TEXT NOT NULL REFERENCES ledger_batches(id),
+  amount_minor INTEGER NOT NULL
+    CHECK (typeof(amount_minor) = 'integer' AND amount_minor BETWEEN 1 AND 9007199254740991),
+  currency TEXT NOT NULL CHECK (currency IN ('USD', 'EUR', 'CDF')),
+  created_at TEXT NOT NULL,
+  UNIQUE (transaction_id, event_type)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_audit_events_refund_validate_insert
+BEFORE INSERT ON financial_audit_events
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM transactions t
+    JOIN ledger_batches r ON r.id = NEW.reversal_batch_id
+    JOIN ledger_batches o ON o.id = NEW.original_batch_id
+    WHERE t.id = NEW.transaction_id
+      AND t.status = 'REFUNDED'
+      AND t.user_id = NEW.actor_user_id
+      AND t.org_id IS NEW.org_id
+      AND t.provider = 'INTERNAL'
+      AND t.transaction_type = 'TRANSFER'
+      AND t.fee_minor = 0
+      AND t.amount_minor = NEW.amount_minor
+      AND t.currency = NEW.currency
+      AND r.transaction_id = t.id
+      AND r.batch_type = 'REVERSAL'
+      AND r.posted_at IS NOT NULL
+      AND r.reversal_of_batch_id = o.id
+      AND r.currency = t.currency
+      AND r.total_debits_minor = NEW.amount_minor
+      AND r.total_credits_minor = NEW.amount_minor
+      AND o.transaction_id = t.id
+      AND o.batch_type = 'POSTING'
+      AND o.posted_at IS NOT NULL
+      AND o.currency = t.currency
+      AND o.total_debits_minor = NEW.amount_minor
+      AND o.total_credits_minor = NEW.amount_minor
+  ) THEN RAISE(ABORT, 'refund audit event must reference a verified exact internal reversal') END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_audit_events_no_update
+BEFORE UPDATE ON financial_audit_events
+BEGIN
+  SELECT RAISE(ABORT, 'financial audit events are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_audit_events_no_delete
+BEFORE DELETE ON financial_audit_events
+BEGIN
+  SELECT RAISE(ABORT, 'financial audit events are immutable');
+END;
 
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_batch ON ledger_entries(batch_id);
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_account ON ledger_entries(account_id, currency);
