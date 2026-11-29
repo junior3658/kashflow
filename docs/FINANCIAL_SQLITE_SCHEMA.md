@@ -1,6 +1,6 @@
-# SQLite financial schema and partial persistent transfer engine (version 7)
+# SQLite financial schema and partial persistent transfer engine (version 8)
 
-## Current implementation status — 27 November 2026
+## Current implementation status — 29 November 2026
 
 The financial SQLite repository is now used for provisioned-wallet reads and for **zero-fee USD internal wallet-to-wallet transfers**. The persistent path atomically stores draft intent and per-user idempotency, reserves funds on PENDING, posts balanced debit/credit ledger entries, updates wallet and liability-account projections, consumes the reservation and marks SUCCEEDED. Owner-scoped cancellation releases an active reservation. Amounts enter the API as exact decimal strings and are stored as integer minor units.
 
@@ -48,7 +48,7 @@ The current db.ts seeds illustrative balances and historical transactions, inclu
 
 ## Remaining implementation steps
 
-1. Extend the persistent refund/reversal operation to cover authorization-revocation policies, operational audit trails and replay across process restarts; the current exact inverse implementation is restricted to zero-fee USD internal transfers.
+1. Extend the append-only audit trail beyond refunds to the other transaction transitions, reservations and provider-event decisions; schema v8 records new exact internal refunds only.
 2. Extend persistent internal transfers beyond zero-fee USD only after currency-specific account provisioning, fee accounting and exact amount parsing are defined.
 3. Migrate remaining map-backed wallet, transaction, ledger and idempotency paths; explicitly decide how demo balances are retired or imported as simulated fixtures.
 4. Implement provider-event ingestion with official Shwary/PayPal specifications, cryptographic signature verification, immutable evidence, replay protection and independent reconciliation before any external posting.
@@ -116,6 +116,14 @@ This preserves the `REFUNDED` lifecycle without reopening the revoked membership
 - Transaction reads and confirmation/cancellation routes are scoped to the authenticated creator. Provider transactions remain outside this internal path; Shwary/PayPal HTTP responses do not authorize postings.
 - The initial implementation intentionally supports zero-fee internal transfers only. Provider settlement, exchange, cross-currency postings and legacy demo-balance import remain disabled or unmigrated. Exact inverse refunds are limited to zero-fee USD persistent internal transfers.
 
+
+
+
+## Version 8 — append-only refund audit events
+
+The schema now records each newly completed exact reversal of a zero-fee persistent internal USD transfer in `financial_audit_events`, within the same SQLite transaction as the reversal posting and `REFUNDED` transition. The record includes the authenticated actor, organization scope, reason, original and reversal batch IDs, amount, currency and timestamp. An insertion trigger requires the event to match the completed internal transfer and exact posted inverse batch. UPDATE and DELETE are rejected by SQLite triggers. The unique transaction/event and reversal-batch constraints prevent duplicate refund audit records.
+
+This audit event covers the new refund path only. Existing refunds from earlier schema versions are not fabricated or backfilled; other transaction transitions and provider verification/reconciliation events still need broader audit coverage.
 
 ## Version 7 — transaction initial-state and posting-amount guards
 
