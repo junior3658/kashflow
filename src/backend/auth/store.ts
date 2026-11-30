@@ -78,9 +78,15 @@ function session(userId: string) {
 }
 
 export function setSessionCookie(res: any, token: string) {
+  let configuredHttps = false;
+  try {
+    configuredHttps = new URL(process.env.APP_URL || 'http://localhost:3000').protocol === 'https:';
+  } catch {
+    // A malformed APP_URL must not disable Secure cookies in production.
+  }
   res.cookie(COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.NODE_ENV === 'production' || configuredHttps,
     sameSite: 'lax',
     path: '/',
     maxAge: SESSION_MS,
@@ -238,9 +244,19 @@ async function sendCode(user: any) {
 }
 
 export async function registerAccount(value: { fullName: string; email: string; password: string; accountType?: 'PERSONAL' | 'BUSINESS'; businessName?: string }) {
+  if (!value || typeof value !== 'object' ||
+      typeof value.fullName !== 'string' || typeof value.email !== 'string' ||
+      typeof value.password !== 'string') {
+    throw new Error('Full name, email and password are required.');
+  }
+  if (value.accountType !== undefined &&
+      value.accountType !== 'PERSONAL' && value.accountType !== 'BUSINESS') {
+    throw new Error('Choose a personal or business account.');
+  }
+
   const name = value.fullName.trim();
   const email = emailNorm(value.email);
-  const accountType = value.accountType === 'BUSINESS' ? 'BUSINESS' : 'PERSONAL';
+  const accountType = value.accountType ?? 'PERSONAL';
   const businessName = typeof value.businessName === 'string' ? value.businessName.trim() : '';
 
   if (accountType === 'BUSINESS' && (businessName.length < 2 || businessName.length > 120)) throw new Error('Enter a valid business name.');
@@ -251,9 +267,9 @@ export async function registerAccount(value: { fullName: string; email: string; 
   if (value.password.length < 10 || value.password.length > 128) {
     throw new Error('Password must contain 10 to 128 characters.');
   }
-  if (sql.prepare('SELECT 1 FROM auth_users WHERE email = ?').get(email)) {
-    throw new Error('Unable to create this account. Check the email or sign in.');
-  }
+  // Do not disclose whether an address already has an account. The route returns
+  // the same accepted response for a new address and an existing one.
+  if (sql.prepare('SELECT 1 FROM auth_users WHERE email = ?').get(email)) return;
 
   const id = 'usr_' + randomUUID();
   const salt = randomBytes(16).toString('hex');
@@ -265,8 +281,11 @@ export async function registerAccount(value: { fullName: string; email: string; 
       'INSERT INTO auth_users(id, email, full_name, password_hash, password_salt, created_at, account_type, business_name) VALUES(?,?,?,?,?,?,?,?)'
     ).run(id, email, name, hash, salt, createdAt, accountType, accountType === 'BUSINESS' ? businessName : null);
   } catch (error: any) {
-    if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-      throw new Error('Unable to create this account. Check the email or sign in.');
+    if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE' &&
+        sql.prepare('SELECT 1 FROM auth_users WHERE email = ?').get(email)) {
+      // A concurrent registration won the unique-email race. Keep the response
+      // indistinguishable from the normal accepted path.
+      return;
     }
     throw error;
   }

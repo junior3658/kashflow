@@ -63,7 +63,7 @@ export async function testAuthVerificationConcurrency() {
     );
     seedAuthDb.close();
 
-    const { verifyEmail, loginAccount, getSessionUserId, publicUser } = await import('../src/backend/auth/store');
+    const { verifyEmail, loginAccount, getSessionUserId, publicUser, registerAccount, setSessionCookie } = await import('../src/backend/auth/store');
     const { db } = await import('../src/backend/db');
     const revokedBusinessToken = await loginAccount(revokedBusinessEmail, revokedBusinessPassword);
     if (getSessionUserId(revokedBusinessToken) !== revokedBusinessUserId) {
@@ -174,9 +174,24 @@ export async function testAuthVerificationConcurrency() {
     const previousResendApiKey = process.env.RESEND_API_KEY;
     const previousResendFrom = process.env.RESEND_FROM_EMAIL;
     const previousAppUrl = process.env.APP_URL;
+    const previousNodeEnv = process.env.NODE_ENV;
     process.env.RESEND_API_KEY = 're_test_only';
     process.env.RESEND_FROM_EMAIL = 'KASHFLOW <test@example.test>';
     process.env.APP_URL = 'http://localhost:3000';
+
+    // HTTPS deployments must set Secure even if NODE_ENV was not configured.
+    process.env.APP_URL = 'https://app.example.test';
+    process.env.NODE_ENV = 'test';
+    let cookieOptions: Record<string, unknown> | undefined;
+    setSessionCookie({
+      cookie: (_name: string, _token: string, options: Record<string, unknown>) => { cookieOptions = options; },
+    }, 'test-session-token');
+    if (cookieOptions?.secure !== true || cookieOptions.httpOnly !== true || cookieOptions.sameSite !== 'lax') {
+      throw new Error('HTTPS session cookies must be Secure, HttpOnly and SameSite=Lax.');
+    }
+    process.env.APP_URL = 'http://localhost:3000';
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
 
     try {
       const { resendVerification } = await import('../src/backend/auth/store');
@@ -186,11 +201,48 @@ export async function testAuthVerificationConcurrency() {
         'INSERT INTO auth_users(id,email,full_name,password_hash,password_salt,created_at) VALUES(?,?,?,?,?,?)'
       ).run(resendUserId, resendEmail, 'Resend Concurrency Test', 'unused', 'unused', now);
 
-      globalThis.fetch = async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ id: 'resend-test-message' }),
-      } as Response);
+      let verificationEmailsSent = 0;
+      globalThis.fetch = async () => {
+        verificationEmailsSent += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'resend-test-message' }),
+        } as Response;
+      };
+
+      const registrationEmail = 'auth-registration-enumeration@example.test';
+      await registerAccount({
+        fullName: 'Registration Enumeration Test',
+        email: registrationEmail,
+        password: 'Long-Enough-Registration-Password-123!',
+        accountType: 'PERSONAL',
+      });
+      await registerAccount({
+        fullName: 'Registration Enumeration Test',
+        email: registrationEmail,
+        password: 'Long-Enough-Registration-Password-123!',
+        accountType: 'PERSONAL',
+      });
+      const registrationCount = (authDb.prepare(
+        'SELECT COUNT(*) AS count FROM auth_users WHERE email = ?'
+      ).get(registrationEmail) as { count: number }).count;
+      if (registrationCount !== 1 || verificationEmailsSent !== 1) {
+        throw new Error('Duplicate registration must not disclose or duplicate an existing account.');
+      }
+      let invalidAccountTypeRejected = false;
+      try {
+        await registerAccount({
+          fullName: 'Invalid Account Type',
+          email: 'invalid-account-type@example.test',
+          password: 'Long-Enough-Registration-Password-123!',
+          accountType: 'ADMIN' as 'PERSONAL',
+        });
+      } catch {
+        invalidAccountTypeRejected = true;
+      }
+      if (!invalidAccountTypeRejected) throw new Error('Auth store must reject unsupported account types.');
+      console.log('✓ Duplicate registration is non-enumerating and account types are validated at the store boundary.');
 
       await Promise.all([
         resendVerification(resendEmail),
@@ -238,6 +290,8 @@ export async function testAuthVerificationConcurrency() {
       else process.env.RESEND_FROM_EMAIL = previousResendFrom;
       if (previousAppUrl === undefined) delete process.env.APP_URL;
       else process.env.APP_URL = previousAppUrl;
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
     }
 
     authDb.close();

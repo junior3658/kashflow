@@ -44,7 +44,10 @@ apiRouter.post('/auth/register', authThrottle, async (req: Request, res: Respons
     if (accountType !== undefined && accountType !== 'PERSONAL' && accountType !== 'BUSINESS') return res.status(400).json({ error: 'Choose a personal or business account.' });
     if (businessName !== undefined && typeof businessName !== 'string') return res.status(400).json({ error: 'Business name must be text.' });
     await registerAccount({ fullName, email, password, accountType, businessName });
-    res.status(201).json({ success: true, message: 'Verification email sent.' });
+    res.status(202).json({
+      success: true,
+      message: 'If this address is eligible, further verification instructions will be sent.',
+    });
   } catch (error: any) { res.status(400).json({ error: error.message || 'Registration failed.' }); }
 });
 

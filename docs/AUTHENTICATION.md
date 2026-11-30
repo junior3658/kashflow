@@ -54,3 +54,12 @@ After cloning this branch and configuring the local environment:
 6. Confirm that the SQLite file is ignored by Git.
 
 No claim of successful compilation, automated test completion, provider delivery or production readiness is made until those checks are actually run.
+
+
+## Registration response hardening — 30 November 2026
+
+The registration endpoint returns the same HTTP 202 acceptance response for a new address and an address that already exists. A concurrent unique-email conflict is handled the same way, preventing the API from acting as a direct account-enumeration oracle. Existing addresses do not trigger a second verification email. The authentication store independently validates account type values rather than silently converting an unsupported value to PERSONAL.
+
+Session cookies are marked Secure whenever the configured APP_URL uses HTTPS, even if NODE_ENV was accidentally omitted; production always forces Secure. Local HTTP development remains usable with the default localhost APP_URL.
+
+This reduces direct response-based enumeration; it does not claim to eliminate every timing or mail-delivery side channel. Shared rate limiting is still required at the production edge.
