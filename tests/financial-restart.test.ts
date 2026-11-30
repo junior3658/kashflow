@@ -158,6 +158,52 @@ export function testFinancialPersistentRestart() {
     );
     console.log('✓ Refund and append-only audit event survive database restart.');
     console.log('✓ Audit event UPDATE and DELETE are blocked by SQLite triggers.');
+
+    // Simulate an existing v8 file: keep its transactions, remove only v9
+    // lifecycle objects, and reopen through the additive schema migration.
+    const migrationFilename = join(directory, 'financial-v8.sqlite');
+    let migrationDb = openFinancialDatabase(migrationFilename);
+    const migrationNow = new Date().toISOString();
+    migrationDb.prepare(
+      "INSERT INTO wallets (id, owner_type, owner_id, wallet_type, currency, name, internal_balance_minor, provider_balance_status, pending_debits_minor, pending_credits_minor, is_simulated, status, created_at, updated_at) VALUES ('v8-wallet', 'USER', 'v8-user', 'PERSONAL', 'USD', 'V8 Wallet', 0, 'NOT_SYNCED', 0, 0, 0, 'ACTIVE', ?, ?)"
+    ).run(migrationNow, migrationNow);
+    migrationDb.prepare(
+      "INSERT INTO transactions (id, user_id, transaction_type, status, source_wallet_id, amount_minor, fee_minor, currency, provider, description, created_at, updated_at) VALUES ('v8-existing-transaction', 'v8-user', 'TRANSFER', 'CREATED', 'v8-wallet', 100, 0, 'USD', 'INTERNAL', 'Existing v8 transaction', ?, ?)"
+    ).run(migrationNow, migrationNow);
+    migrationDb.exec(`
+      DROP TRIGGER IF EXISTS trg_financial_lifecycle_transaction_created;
+      DROP TRIGGER IF EXISTS trg_financial_lifecycle_transaction_status;
+      DROP TRIGGER IF EXISTS trg_financial_lifecycle_reservation_created;
+      DROP TRIGGER IF EXISTS trg_financial_lifecycle_reservation_status;
+      DROP TRIGGER IF EXISTS trg_financial_lifecycle_provider_event_received;
+      DROP TRIGGER IF EXISTS trg_financial_lifecycle_provider_verification;
+      DROP TRIGGER IF EXISTS trg_financial_lifecycle_provider_reconciliation;
+      DROP TABLE financial_lifecycle_events;
+      DELETE FROM schema_migrations WHERE version = 9;
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(8, '${migrationNow}');
+      PRAGMA user_version = 8;
+    `);
+    migrationDb.close();
+
+    migrationDb = openFinancialDatabase(migrationFilename);
+    assert.equal(Number(migrationDb.pragma('user_version', { simple: true })), 9);
+    assert.equal(
+      (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v8-existing-transaction'").get() as {count:number}).count,
+      0,
+    );
+    migrationDb.prepare(
+      "INSERT INTO transactions (id, user_id, transaction_type, status, source_wallet_id, amount_minor, fee_minor, currency, provider, description, created_at, updated_at) VALUES ('v9-new-transaction', 'v8-user', 'TRANSFER', 'CREATED', 'v8-wallet', 200, 0, 'USD', 'INTERNAL', 'New v9 transaction', ?, ?)"
+    ).run(migrationNow, migrationNow);
+    assert.equal(
+      (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v9-new-transaction' AND event_type = 'TRANSACTION_CREATED'").get() as {count:number}).count,
+      1,
+    );
+    assert.equal(
+      (migrationDb.prepare("SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 9").get() as {count:number}).count,
+      1,
+    );
+    migrationDb.close();
+    console.log('✓ Existing v8 databases migrate additively to v9 without fabricated historical events.');
   } finally {
     firstDb?.close();
     secondDb?.close();

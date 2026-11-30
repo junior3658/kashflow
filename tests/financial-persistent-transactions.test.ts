@@ -138,6 +138,10 @@ export function testFinancialPersistentTransactions() {
     });
     assert.throws(() => repository.markInternalTransactionPending(insufficient.id, 'user-a'), /insufficient available wallet balance/);
     assert.equal(repository.getTransactionForUser(insufficient.id, 'user-a')?.status, 'CREATED');
+    assert.equal(
+      (sql.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = ? AND event_type = 'TRANSACTION_STATUS_CHANGED' AND to_state = 'PENDING'").get(insufficient.id) as {count:number}).count,
+      0,
+    );
 
     const rollbackDraft = repository.createInternalTransferDraft({
       ...input, destinationWalletId: 'wallet-no-account', amountMinor: 100,
@@ -154,6 +158,10 @@ export function testFinancialPersistentTransactions() {
       sourceBeforeRollback,
     );
     assert.equal((sql.prepare('SELECT COUNT(*) AS count FROM ledger_batches WHERE transaction_id = ?').get(rollbackDraft.id) as {count:number}).count, 0);
+    assert.equal(
+      (sql.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = ? AND event_type = 'TRANSACTION_STATUS_CHANGED' AND to_state = 'PROCESSING'").get(rollbackDraft.id) as {count:number}).count,
+      0,
+    );
 
     assert.throws(
       () => repository.createInternalTransferDraft({
