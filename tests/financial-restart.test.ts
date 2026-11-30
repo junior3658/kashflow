@@ -95,6 +95,13 @@ export function testFinancialPersistentRestart() {
       "SELECT COUNT(*) AS entries, SUM(CASE WHEN entry_type = 'DEBIT' THEN amount_minor ELSE 0 END) AS debits, SUM(CASE WHEN entry_type = 'CREDIT' THEN amount_minor ELSE 0 END) AS credits FROM ledger_entries e JOIN ledger_batches b ON b.id = e.batch_id WHERE b.transaction_id = ? AND b.batch_type = 'POSTING' AND b.posted_at IS NOT NULL"
     ).get(firstDraft.id) as {entries:number;debits:number;credits:number};
     assert.deepEqual(posting, { entries: 2, debits: 6000, credits: 6000 });
+    const durableLifecycle = finalDb.prepare(
+      'SELECT event_type, from_state, to_state FROM financial_lifecycle_events WHERE transaction_id = ? ORDER BY rowid'
+    ).all(firstDraft.id) as Array<{event_type:string;from_state:string|null;to_state:string}>;
+    assert.equal(durableLifecycle.some((event) => event.event_type === 'TRANSACTION_CREATED' && event.to_state === 'CREATED'), true);
+    assert.equal(durableLifecycle.some((event) => event.event_type === 'RESERVATION_CREATED' && event.to_state === 'ACTIVE'), true);
+    assert.equal(durableLifecycle.some((event) => event.event_type === 'RESERVATION_STATUS_CHANGED' && event.from_state === 'ACTIVE' && event.to_state === 'CONSUMED'), true);
+    assert.equal(durableLifecycle.filter((event) => event.event_type === 'TRANSACTION_STATUS_CHANGED' && event.to_state === 'SUCCEEDED').length, 1);
 
     console.log('✓ Draft, idempotency key and PENDING reservation survive database close/reopen.');
     console.log('✓ Separate SQLite connections cannot reserve the same available funds twice.');
@@ -139,6 +146,16 @@ export function testFinancialPersistentRestart() {
       "SELECT COUNT(*) AS count FROM ledger_batches WHERE transaction_id = ? AND batch_type = 'REVERSAL' AND posted_at IS NOT NULL"
     ).get(firstDraft.id) as {count:number};
     assert.equal(reversals.count, 1);
+    const refundedLifecycle = auditDb.prepare(
+      'SELECT event_type, from_state, to_state FROM financial_lifecycle_events WHERE transaction_id = ? ORDER BY rowid'
+    ).all(firstDraft.id) as Array<{event_type:string;from_state:string|null;to_state:string}>;
+    assert.equal(refundedLifecycle.filter((event) => event.event_type === 'TRANSACTION_STATUS_CHANGED' && event.to_state === 'REFUNDED').length, 1);
+    assert.equal(refundedLifecycle.some((event) => event.event_type === 'TRANSACTION_STATUS_CHANGED' &&
+      event.from_state === 'SUCCEEDED' && event.to_state === 'REFUNDED'), true);
+    assert.throws(
+      () => auditDb!.prepare("UPDATE financial_lifecycle_events SET to_state = 'TAMPERED' WHERE transaction_id = ?").run(firstDraft.id),
+      /financial lifecycle events are immutable/,
+    );
     console.log('✓ Refund and append-only audit event survive database restart.');
     console.log('✓ Audit event UPDATE and DELETE are blocked by SQLite triggers.');
   } finally {

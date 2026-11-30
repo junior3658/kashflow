@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export type FinancialDatabase = InstanceType<typeof Database>;
 
-export const FINANCIAL_SCHEMA_VERSION = 8;
+export const FINANCIAL_SCHEMA_VERSION = 9;
 
 const schema = String.raw`
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -233,6 +233,58 @@ CREATE TRIGGER IF NOT EXISTS trg_financial_audit_events_no_delete
 BEFORE DELETE ON financial_audit_events
 BEGIN
   SELECT RAISE(ABORT, 'financial audit events are immutable');
+END;
+
+-- Version 9: database-observed lifecycle history for transactions, reservations
+-- and provider-event decisions. This is separate from the richer refund audit row.
+CREATE TABLE IF NOT EXISTS financial_lifecycle_events (
+  id TEXT PRIMARY KEY,
+  transaction_id TEXT NOT NULL REFERENCES transactions(id),
+  subject_user_id TEXT NOT NULL,
+  org_id TEXT,
+  event_type TEXT NOT NULL CHECK (event_type IN (
+    'TRANSACTION_CREATED',
+    'TRANSACTION_STATUS_CHANGED',
+    'RESERVATION_CREATED',
+    'RESERVATION_STATUS_CHANGED',
+    'PROVIDER_EVENT_RECEIVED',
+    'PROVIDER_VERIFICATION_CHANGED',
+    'PROVIDER_RECONCILIATION_CHANGED'
+  )),
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('USER', 'SYSTEM', 'PROVIDER')),
+  actor_id TEXT NOT NULL CHECK (length(actor_id) BETWEEN 1 AND 128),
+  from_state TEXT,
+  to_state TEXT NOT NULL,
+  provider TEXT CHECK (provider IS NULL OR provider IN ('PAYPAL', 'SHWARY')),
+  provider_event_id TEXT,
+  created_at TEXT NOT NULL,
+  CHECK (
+    (event_type IN ('PROVIDER_EVENT_RECEIVED', 'PROVIDER_VERIFICATION_CHANGED', 'PROVIDER_RECONCILIATION_CHANGED')
+      AND provider IS NOT NULL AND provider_event_id IS NOT NULL)
+    OR
+    (event_type NOT IN ('PROVIDER_EVENT_RECEIVED', 'PROVIDER_VERIFICATION_CHANGED', 'PROVIDER_RECONCILIATION_CHANGED')
+      AND provider IS NULL AND provider_event_id IS NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_financial_lifecycle_transaction
+  ON financial_lifecycle_events(transaction_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_financial_lifecycle_subject
+  ON financial_lifecycle_events(subject_user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_financial_lifecycle_provider_event
+  ON financial_lifecycle_events(provider, provider_event_id)
+  WHERE provider_event_id IS NOT NULL;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_events_no_update
+BEFORE UPDATE ON financial_lifecycle_events
+BEGIN
+  SELECT RAISE(ABORT, 'financial lifecycle events are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_events_no_delete
+BEFORE DELETE ON financial_lifecycle_events
+BEGIN
+  SELECT RAISE(ABORT, 'financial lifecycle events are immutable');
 END;
 
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_batch ON ledger_entries(batch_id);
@@ -869,6 +921,111 @@ BEGIN
   WHERE transaction_id = NEW.transaction_id
     AND status = 'ACTIVE'
     AND NEW.batch_type = 'POSTING';
+END;
+
+-- Transaction creation and state changes are recorded by SQLite, so a caller
+-- cannot perform a valid transition without leaving a lifecycle event.
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_transaction_created
+AFTER INSERT ON transactions
+BEGIN
+  INSERT INTO financial_lifecycle_events (
+    id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id,
+    from_state, to_state, created_at
+  ) VALUES (
+    'fle_' || lower(hex(randomblob(16))), NEW.id, NEW.user_id, NEW.org_id,
+    'TRANSACTION_CREATED', 'USER', NEW.user_id, NULL, NEW.status, NEW.created_at
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_transaction_status
+AFTER UPDATE OF status ON transactions
+WHEN NEW.status <> OLD.status
+BEGIN
+  INSERT INTO financial_lifecycle_events (
+    id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id,
+    from_state, to_state, created_at
+  ) VALUES (
+    'fle_' || lower(hex(randomblob(16))), NEW.id, NEW.user_id, NEW.org_id,
+    'TRANSACTION_STATUS_CHANGED',
+    CASE WHEN NEW.status IN ('PENDING', 'CANCELLED', 'REFUNDED') THEN 'USER' ELSE 'SYSTEM' END,
+    CASE WHEN NEW.status IN ('PENDING', 'CANCELLED', 'REFUNDED') THEN NEW.user_id ELSE 'financial-engine' END,
+    OLD.status, NEW.status, NEW.updated_at
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_reservation_created
+AFTER INSERT ON wallet_reservations
+BEGIN
+  INSERT INTO financial_lifecycle_events (
+    id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id,
+    from_state, to_state, created_at
+  )
+  SELECT
+    'fle_' || lower(hex(randomblob(16))), t.id, t.user_id, t.org_id,
+    'RESERVATION_CREATED', 'SYSTEM', 'reservation-engine', NULL, NEW.status, NEW.created_at
+  FROM transactions t WHERE t.id = NEW.transaction_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_reservation_status
+AFTER UPDATE OF status ON wallet_reservations
+WHEN NEW.status <> OLD.status
+BEGIN
+  INSERT INTO financial_lifecycle_events (
+    id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id,
+    from_state, to_state, created_at
+  )
+  SELECT
+    'fle_' || lower(hex(randomblob(16))), t.id, t.user_id, t.org_id,
+    'RESERVATION_STATUS_CHANGED', 'SYSTEM', 'reservation-engine',
+    OLD.status, NEW.status, NEW.updated_at
+  FROM transactions t WHERE t.id = NEW.transaction_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_provider_event_received
+AFTER INSERT ON provider_events
+BEGIN
+  INSERT INTO financial_lifecycle_events (
+    id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id,
+    from_state, to_state, provider, provider_event_id, created_at
+  )
+  SELECT
+    'fle_' || lower(hex(randomblob(16))), t.id, t.user_id, t.org_id,
+    'PROVIDER_EVENT_RECEIVED', 'SYSTEM', 'provider-ingestion', NULL,
+    NEW.verification_status || '/' || NEW.reconciliation_status,
+    NEW.provider, NEW.provider_event_id, NEW.received_at
+  FROM transactions t WHERE t.id = NEW.transaction_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_provider_verification
+AFTER UPDATE OF verification_status ON provider_events
+WHEN NEW.verification_status <> OLD.verification_status
+BEGIN
+  INSERT INTO financial_lifecycle_events (
+    id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id,
+    from_state, to_state, provider, provider_event_id, created_at
+  )
+  SELECT
+    'fle_' || lower(hex(randomblob(16))), t.id, t.user_id, t.org_id,
+    'PROVIDER_VERIFICATION_CHANGED', 'SYSTEM', 'provider-verifier',
+    OLD.verification_status, NEW.verification_status,
+    NEW.provider, NEW.provider_event_id, COALESCE(NEW.verified_at, NEW.received_at)
+  FROM transactions t WHERE t.id = NEW.transaction_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_financial_lifecycle_provider_reconciliation
+AFTER UPDATE OF reconciliation_status ON provider_events
+WHEN NEW.reconciliation_status <> OLD.reconciliation_status
+BEGIN
+  INSERT INTO financial_lifecycle_events (
+    id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id,
+    from_state, to_state, provider, provider_event_id, created_at
+  )
+  SELECT
+    'fle_' || lower(hex(randomblob(16))), t.id, t.user_id, t.org_id,
+    'PROVIDER_RECONCILIATION_CHANGED', 'SYSTEM', 'provider-reconciler',
+    OLD.reconciliation_status, NEW.reconciliation_status,
+    NEW.provider, NEW.provider_event_id, COALESCE(NEW.reconciled_at, NEW.received_at)
+  FROM transactions t WHERE t.id = NEW.transaction_id;
 END;
 `;
 

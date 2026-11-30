@@ -221,6 +221,28 @@ export function testFinancialSqliteSchema() {
     sql.prepare("UPDATE transactions SET status = 'REFUNDED' WHERE id = 'tx-internal'").run();
     const refunded = sql.prepare("SELECT internal_balance_minor FROM wallets WHERE id = 'wallet-a'").get() as { internal_balance_minor: number };
     assert.equal(refunded.internal_balance_minor, 10000);
+
+    const internalLifecycle = sql.prepare(
+      'SELECT event_type, actor_type, actor_id, from_state, to_state FROM financial_lifecycle_events WHERE transaction_id = ? ORDER BY rowid'
+    ).all('tx-internal') as Array<{event_type:string;actor_type:string;actor_id:string;from_state:string|null;to_state:string}>;
+    const hasLifecycle = (eventType:string, fromState:string|null, toState:string) =>
+      internalLifecycle.some((event) => event.event_type === eventType && event.from_state === fromState && event.to_state === toState);
+    assert.equal(hasLifecycle('TRANSACTION_CREATED', null, 'CREATED'), true);
+    assert.equal(hasLifecycle('TRANSACTION_STATUS_CHANGED', 'CREATED', 'PENDING'), true);
+    assert.equal(hasLifecycle('RESERVATION_CREATED', null, 'ACTIVE'), true);
+    assert.equal(hasLifecycle('TRANSACTION_STATUS_CHANGED', 'PENDING', 'PROCESSING'), true);
+    assert.equal(hasLifecycle('RESERVATION_STATUS_CHANGED', 'ACTIVE', 'CONSUMED'), true);
+    assert.equal(hasLifecycle('TRANSACTION_STATUS_CHANGED', 'PROCESSING', 'SUCCEEDED'), true);
+    assert.equal(hasLifecycle('TRANSACTION_STATUS_CHANGED', 'SUCCEEDED', 'REFUNDED'), true);
+    assert.throws(
+      () => sql.prepare("UPDATE financial_lifecycle_events SET to_state = 'TAMPERED' WHERE transaction_id = 'tx-internal'").run(),
+      /financial lifecycle events are immutable/,
+    );
+    assert.throws(
+      () => sql.prepare("DELETE FROM financial_lifecycle_events WHERE transaction_id = 'tx-internal'").run(),
+      /financial lifecycle events are immutable/,
+    );
+    console.log('✓ Transaction and reservation lifecycle events are append-only and cover the internal transfer lifecycle.');
     console.log('✓ REFUNDED requires a posted inverse batch.');
 
     addTransaction({ id: 'tx-reversal-check', amount: 100 });
@@ -303,6 +325,17 @@ export function testFinancialSqliteSchema() {
     sql.prepare("UPDATE provider_events SET reconciliation_status = 'MATCHED', reconciled_at = ? WHERE id = 'event-shwary'").run(now);
     sql.prepare("UPDATE ledger_batches SET posted_at = ? WHERE id = 'batch-shwary'").run(now);
     sql.prepare("UPDATE transactions SET status = 'SUCCEEDED' WHERE id = 'tx-shwary'").run();
+
+    const providerLifecycle = sql.prepare(
+      'SELECT event_type, from_state, to_state, provider, provider_event_id FROM financial_lifecycle_events WHERE transaction_id = ? ORDER BY rowid'
+    ).all('tx-shwary') as Array<{event_type:string;from_state:string|null;to_state:string;provider:string|null;provider_event_id:string|null}>;
+    assert.equal(providerLifecycle.some((event) => event.event_type === 'PROVIDER_EVENT_RECEIVED' &&
+      event.to_state === 'UNVERIFIED/PENDING' && event.provider === 'SHWARY' && event.provider_event_id === 'evt-001'), true);
+    assert.equal(providerLifecycle.some((event) => event.event_type === 'PROVIDER_VERIFICATION_CHANGED' &&
+      event.from_state === 'UNVERIFIED' && event.to_state === 'VERIFIED'), true);
+    assert.equal(providerLifecycle.some((event) => event.event_type === 'PROVIDER_RECONCILIATION_CHANGED' &&
+      event.from_state === 'PENDING' && event.to_state === 'MATCHED'), true);
+    console.log('✓ Provider event receipt, verification and reconciliation decisions are recorded separately.');
     console.log('✓ External settlement requires verified and reconciled provider evidence.');
 
     addTransaction({ id: 'tx-idem-a' });

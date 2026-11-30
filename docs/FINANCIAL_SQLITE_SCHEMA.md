@@ -1,6 +1,6 @@
-# SQLite financial schema and partial persistent transfer engine (version 8)
+# SQLite financial schema and partial persistent transfer engine (version 9)
 
-## Current implementation status — 29 November 2026
+## Current implementation status — 30 November 2026
 
 The financial SQLite repository is now used for provisioned-wallet reads and for **zero-fee USD internal wallet-to-wallet transfers**. The persistent path atomically stores draft intent and per-user idempotency, reserves funds on PENDING, posts balanced debit/credit ledger entries, updates wallet and liability-account projections, consumes the reservation and marks SUCCEEDED. Owner-scoped cancellation releases an active reservation. Amounts enter the API as exact decimal strings and are stored as integer minor units.
 
@@ -48,7 +48,7 @@ The current db.ts seeds illustrative balances and historical transactions, inclu
 
 ## Remaining implementation steps
 
-1. Extend the append-only audit trail beyond refunds to the other transaction transitions, reservations and provider-event decisions; schema v8 records new exact internal refunds only.
+1. Expose and operationally review the schema v9 lifecycle events; v9 records transaction state changes, reservation lifecycle changes and provider-event receipt/verification/reconciliation decisions.
 2. Extend persistent internal transfers beyond zero-fee USD only after currency-specific account provisioning, fee accounting and exact amount parsing are defined.
 3. Migrate remaining map-backed wallet, transaction, ledger and idempotency paths; explicitly decide how demo balances are retired or imported as simulated fixtures.
 4. Implement provider-event ingestion with official Shwary/PayPal specifications, cryptographic signature verification, immutable evidence, replay protection and independent reconciliation before any external posting.
@@ -147,3 +147,12 @@ The guards are additive and apply to newly inserted transactions and newly poste
 - Repeating confirmation after a committed SUCCEEDED transfer returns the already-settled transaction only when its posted POSTING batch exists; it does not create another batch.
 - Repeating cancellation after CANCELLED returns the existing terminal transaction only when no active reservation remains.
 - These guarantees apply to the provisioned persistent internal-transfer path. Legacy map-backed demo flows remain a separate compatibility path and are not suitable for real settlement.
+
+
+## Version 9 — append-only financial lifecycle events
+
+Schema v9 adds `financial_lifecycle_events`, a database-generated, append-only timeline for transaction creation and status transitions, reservation creation and consumption/release, and provider-event receipt, verification and reconciliation decisions. Each event snapshots the transaction subject user and organization scope, records the transition states, and identifies whether the action is attributed to the initiating user or a named internal subsystem. Provider events retain the provider name and provider event ID so repeated or disputed decisions can be traced to their evidence record.
+
+SQLite triggers generate these rows inside the same database transaction as the underlying change. UPDATE and DELETE are rejected. A failed financial operation therefore rolls back both the financial mutation and its lifecycle event. Existing v8 transactions and provider events are not backfilled; the timeline begins with changes made after the v9 schema is installed. The dedicated `financial_audit_events` refund record remains in place because it carries the richer, refund-specific actor, reason and batch linkage.
+
+The lifecycle table is an internal audit primitive, not a complete compliance or forensic logging system. Current actor attribution is database-derived: transaction creation is attributed to the transaction owner; user-authorized PENDING/CANCELLED/REFUNDED transitions are attributed to that owner; processing, posting, reservation and provider-decision transitions are attributed to the named subsystem. A future authenticated operator/service context is required before arbitrary admin actions or external provider callbacks are introduced. Provider-event rows remain untrusted until a real cryptographic verifier and independent reconciler exist.
