@@ -105,6 +105,18 @@ export function testFinancialPersistentTransactions() {
     assert.equal(refunded.status, 'REFUNDED');
     const refundRetry = repository.refundInternalTransfer(draft.id, 'user-a', 'Retry');
     assert.equal(refundRetry.status, 'REFUNDED');
+
+    const auditTimeline = repository.getFinancialAuditTimelineForUser(draft.id, 'user-a');
+    assert.ok(auditTimeline);
+    assert.equal(
+      auditTimeline.lifecycleEvents.some((event: any) => event.event_type === 'TRANSACTION_STATUS_CHANGED' && event.to_state === 'REFUNDED'),
+      true,
+    );
+    assert.equal(auditTimeline.refundEvents.length, 1);
+    assert.equal((auditTimeline.refundEvents[0] as any).reason, 'Restore wallet-a');
+    assert.equal((auditTimeline.refundEvents[0] as any).amount_minor, 1000);
+    assert.equal(repository.getFinancialAuditTimelineForUser(draft.id, 'user-b'), null);
+    assert.equal(repository.getFinancialAuditTimelineForUser('missing-transaction', 'user-a'), null);
     const refundCounts = sql.prepare(
       "SELECT COUNT(*) AS count, SUM(total_debits_minor) AS debits, SUM(total_credits_minor) AS credits FROM ledger_batches WHERE transaction_id = ? AND batch_type = 'REVERSAL' AND posted_at IS NOT NULL"
     ).get(draft.id) as {count:number;debits:number;credits:number};
