@@ -173,6 +173,13 @@ apiRouter.get('/transactions/:id', (req: Request, res: Response) => {
   res.json({ transaction: tx });
 });
 
+apiRouter.get('/transactions/:id/audit', (req: Request, res: Response) => {
+  const userId = (req as any).userId as string;
+  const audit = getFinancialRepository().getFinancialAuditTimelineForUser(req.params.id, userId);
+  if (!audit) return res.status(404).json({ error: 'Transaction not found.' });
+  res.json({ audit });
+});
+
 apiRouter.post('/transfers/draft', (req: Request, res: Response) => {
   try {
     const { amount, currency, recipientName, recipientAccount, sourceWalletId, destinationWalletId, provider, idempotencyKey } = req.body || {};
