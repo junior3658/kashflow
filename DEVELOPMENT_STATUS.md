@@ -1,6 +1,6 @@
 # KASHFLOW — Development Status & Tracking Matrix
 
-**Date**: November 27, 2026  
+**Date**: December 1, 2026  
 **Platform**: KASHFLOW — AI-Powered Financial Orchestration Platform  
 **Architecture**: Modular Monolith prototype (Full-stack TypeScript / Node Express + React 19 + Tailwind CSS v4)
 
@@ -14,7 +14,7 @@
 | **Authentication & RBAC** | P0 | IMPLEMENTED / HARDENED PROTOTYPE | SQLite auth accounts, scrypt hashes, one-time verification, hashed HttpOnly sessions and origin-guarded writes; revoked business memberships no longer block personal login or expose an active org context. Shared/distributed rate limiting and production review remain outstanding |
 | **Financial Core & Ledger** | P0 | PARTIAL SQLITE CUTOVER | Provisioned-wallet internal USD transfers persist drafts, idempotency, reservations, balanced ledger posting and projections atomically; legacy/demo paths and provider settlement remain unmigrated |
 | **Wallets & Balances** | P0 | MIXED PERSISTENT / SIMULATED | Provisioned personal/business wallets and authenticated reads use SQLite; seeded legacy wallets remain explicitly simulated. Provider balances remain unverified unless separately evidenced |
-| **Transaction State Machine** | P0 | PARTIAL PERSISTENT INTERNAL PATH | Zero-fee USD internal transfers use durable per-user idempotency, atomic PENDING reservations, PROCESSING/posting/SUCCEEDED and cancellation. Other legacy and provider lifecycles remain disabled or unmigrated |
+| **Transaction State Machine** | P0 | PARTIAL PERSISTENT INTERNAL PATH | Zero-fee USD internal transfers use durable per-user idempotency, atomic PENDING reservations, PROCESSING/posting/SUCCEEDED, cancellation and exact internal reversal/refund. Creator-scoped audit timelines are exposed for persistent transactions. Other legacy and provider lifecycles remain disabled or unmigrated |
 | **PayPal Provider** | P0 | FAIL-CLOSED / DISABLED | Order creation, capture and unimplemented webhook verification fail closed; no OAuth, live capture or settlement is enabled |
 | **Shwary Provider** | P1 | PARTIAL / NON-SETTLING | Collection adapter remains non-settling; HTTP 2xx is not confirmation. Signed callback verification, payouts, merchant balance and collected-fund reuse remain disabled pending official specifications |
 | **Provider Routing Engine** | P0 | PROTOTYPE | Local routing and fee estimates; live provider pricing and settlement are not verified |
@@ -25,7 +25,7 @@
 | **Personal Experience** | P0 | PROTOTYPE | Dashboard and user flows are present; payment actions must be distinguished from local demo operations |
 | **Business Experience** | P0 | PROTOTYPE | Business dashboard and demo workflows; production multi-tenant authorization and live payout integration remain incomplete |
 | **Admin Experience** | P1 | PROTOTYPE | Admin views use local/demo state and are not a production operations console |
-| **Financial & Security Audit** | P0 | TEST SUITE PRESENT | Regression scenarios exist; execution results must be confirmed in the target environment; not a security certification |
+| **Financial & Security Audit** | P0 | TEST SUITE + CREATOR-SCOPED AUDIT API | Persistent transaction creators can read v9 lifecycle and refund events via authenticated audit endpoint; organization-wide access is not granted; tests and CI still require confirmation for the latest change; not a security certification |
 | **Acceptance & QA Report** | P0 | DOCUMENTED | Prototype review and known limitations documented; no independent production acceptance claimed |
 
 ---
@@ -38,5 +38,6 @@
 - [x] **Balance Provenance**: Persistent internal ledger, simulated demo balances and provider-reported balances are surfaced separately; unverified provider values are not authoritative.
 - [x] **Exact USD API Arithmetic**: Decimal strings with at most two fractional digits are converted directly to integer cents; numeric JSON values and excess precision are rejected.
 - [x] **Organization Boundary (persistent path)**: SQL revalidates active membership, transaction permission, wallet ownership and ledger-account tenant scope.
-- [ ] **Full Financial Cutover**: Legacy Maps/demo flows, EUR/CDF transfers, fees, persistent refunds and provider settlement are not yet migrated or enabled.
+- [ ] **Full Financial Cutover**: Legacy Maps/demo flows, non-USD transfer posting, fee settlement and provider settlement are not yet migrated or enabled. Persistent internal refunds are limited to zero-fee internal USD transfers.
+- [x] **Creator-Scoped Audit Timeline**: Authenticated transaction creators can read lifecycle and refund audit records; requests outside the creator scope return 404.
 - [ ] **Production Operations**: Shared rate limiting, signed provider webhooks, independent reconciliation, backups, monitoring and recovery procedures remain required.
