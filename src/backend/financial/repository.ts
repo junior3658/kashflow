@@ -399,6 +399,26 @@ export class FinancialRepository {
   }
 
   /**
+   * Read the lifecycle and refund audit records for the transaction creator only.
+   * Organization-wide audit access is deliberately not inferred from role labels;
+   * it requires a separate policy before exposing records to other members.
+   */
+  getFinancialAuditTimelineForUser(transactionId: string, userId: string) {
+    const transaction = this.readTransactionRow(transactionId);
+    if (!transaction || transaction.user_id !== userId) return null;
+
+    const lifecycleEvents = this.sql.prepare(
+      'SELECT id, transaction_id, subject_user_id, org_id, event_type, actor_type, actor_id, from_state, to_state, provider, provider_event_id, created_at FROM financial_lifecycle_events WHERE transaction_id = ? AND subject_user_id = ? ORDER BY created_at, id'
+    ).all(transactionId, userId);
+
+    const refundEvents = this.sql.prepare(
+      'SELECT id, transaction_id, event_type, actor_user_id, org_id, reason, reversal_batch_id, original_batch_id, amount_minor, currency, created_at FROM financial_audit_events WHERE transaction_id = ? AND actor_user_id = ? ORDER BY created_at, id'
+    ).all(transactionId, userId);
+
+    return { transactionId, lifecycleEvents, refundEvents };
+  }
+
+  /**
    * Resolve a transaction wallet without consulting the runtime Maps.
    * A personal wallet must belong to the requester; an organization wallet
    * additionally requires an active persistent membership with transaction permission.
