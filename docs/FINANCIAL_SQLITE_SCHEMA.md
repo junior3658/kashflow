@@ -156,3 +156,10 @@ Schema v9 adds `financial_lifecycle_events`, a database-generated, append-only t
 SQLite triggers generate these rows inside the same database transaction as the underlying change. UPDATE and DELETE are rejected. A failed financial operation therefore rolls back both the financial mutation and its lifecycle event. Existing v8 transactions and provider events are not backfilled; the timeline begins with changes made after the v9 schema is installed. The dedicated `financial_audit_events` refund record remains in place because it carries the richer, refund-specific actor, reason and batch linkage.
 
 The lifecycle table is an internal audit primitive, not a complete compliance or forensic logging system. Current actor attribution is database-derived: transaction creation is attributed to the transaction owner; user-authorized PENDING/CANCELLED/REFUNDED transitions are attributed to that owner; processing, posting, reservation and provider-decision transitions are attributed to the named subsystem. A future authenticated operator/service context is required before arbitrary admin actions or external provider callbacks are introduced. Provider-event rows remain untrusted until a real cryptographic verifier and independent reconciler exist.
+
+
+## Version 9 — authenticated audit timeline endpoint
+
+The authenticated `GET /api/v1/transactions/:id/audit` endpoint exposes the database-generated lifecycle timeline and the richer refund audit records only to the transaction creator. It returns a 404 for a missing transaction or a transaction outside the authenticated user's scope. It does not infer organization-wide audit access from role names or membership alone; a separate explicit organization audit policy is required before exposing the timeline to other members.
+
+The repository query scopes both event tables to the transaction and creator. The endpoint does not expose provider payloads, session data, or transaction metadata. Provider identifiers already recorded in the lifecycle table remain visible to the creator as traceability fields.
