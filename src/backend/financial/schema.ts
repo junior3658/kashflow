@@ -1032,6 +1032,10 @@ END;
 -- Personal transactions may use only wallets owned by the initiating user.
 -- Organization transactions may use only wallets owned by that organization.
 -- This prevents a member from mixing personal and business balances in one posting.
+DROP TRIGGER IF EXISTS trg_v10_transactions_validate_single_tenant;
+DROP TRIGGER IF EXISTS trg_v10_transactions_revalidate_single_tenant;
+DROP TRIGGER IF EXISTS trg_v10_ledger_entries_single_tenant;
+
 CREATE TRIGGER IF NOT EXISTS trg_v10_transactions_validate_single_tenant
 BEFORE INSERT ON transactions
 BEGIN
@@ -1046,16 +1050,25 @@ BEGIN
       AND o.status = 'ACTIVE'
   ) THEN RAISE(ABORT, 'organization transaction requires active organization membership with transaction permission') END;
 
-  SELECT CASE WHEN EXISTS (
-    SELECT 1
-    FROM wallets w
-    WHERE w.id IN (NEW.source_wallet_id, NEW.destination_wallet_id)
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM wallets w
+    WHERE w.id = NEW.source_wallet_id
+      AND w.status = 'ACTIVE'
       AND (
-        w.status <> 'ACTIVE'
-        OR (NEW.org_id IS NULL AND (w.owner_type <> 'USER' OR w.owner_id <> NEW.user_id))
-        OR (NEW.org_id IS NOT NULL AND (w.owner_type <> 'ORGANIZATION' OR w.owner_id <> NEW.org_id))
+        (NEW.org_id IS NULL AND w.owner_type = 'USER' AND w.owner_id = NEW.user_id)
+        OR (NEW.org_id IS NOT NULL AND w.owner_type = 'ORGANIZATION' AND w.owner_id = NEW.org_id)
       )
-  ) THEN RAISE(ABORT, 'transaction wallets must share the same personal or organization tenant') END;
+  ) THEN RAISE(ABORT, 'source wallet is outside the transaction tenant; all wallets must share the same personal or organization tenant') END;
+
+  SELECT CASE WHEN NEW.destination_wallet_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM wallets w
+    WHERE w.id = NEW.destination_wallet_id
+      AND w.status = 'ACTIVE'
+      AND (
+        (NEW.org_id IS NULL AND w.owner_type = 'USER' AND w.owner_id = NEW.user_id)
+        OR (NEW.org_id IS NOT NULL AND w.owner_type = 'ORGANIZATION' AND w.owner_id = NEW.org_id)
+      )
+  ) THEN RAISE(ABORT, 'destination wallet is outside the transaction tenant; all wallets must share the same personal or organization tenant') END;
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_v10_transactions_revalidate_single_tenant
@@ -1073,16 +1086,25 @@ BEGIN
       AND o.status = 'ACTIVE'
   ) THEN RAISE(ABORT, 'organization transaction requires active organization membership at state transition with transaction permission') END;
 
-  SELECT CASE WHEN EXISTS (
-    SELECT 1
-    FROM wallets w
-    WHERE w.id IN (NEW.source_wallet_id, NEW.destination_wallet_id)
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM wallets w
+    WHERE w.id = NEW.source_wallet_id
+      AND w.status = 'ACTIVE'
       AND (
-        w.status <> 'ACTIVE'
-        OR (NEW.org_id IS NULL AND (w.owner_type <> 'USER' OR w.owner_id <> NEW.user_id))
-        OR (NEW.org_id IS NOT NULL AND (w.owner_type <> 'ORGANIZATION' OR w.owner_id <> NEW.org_id))
+        (NEW.org_id IS NULL AND w.owner_type = 'USER' AND w.owner_id = NEW.user_id)
+        OR (NEW.org_id IS NOT NULL AND w.owner_type = 'ORGANIZATION' AND w.owner_id = NEW.org_id)
       )
-  ) THEN RAISE(ABORT, 'transaction wallets must share the same personal or organization tenant at state transition') END;
+  ) THEN RAISE(ABORT, 'source wallet is outside the transaction tenant at state transition; all wallets must share the same personal or organization tenant') END;
+
+  SELECT CASE WHEN NEW.destination_wallet_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM wallets w
+    WHERE w.id = NEW.destination_wallet_id
+      AND w.status = 'ACTIVE'
+      AND (
+        (NEW.org_id IS NULL AND w.owner_type = 'USER' AND w.owner_id = NEW.user_id)
+        OR (NEW.org_id IS NOT NULL AND w.owner_type = 'ORGANIZATION' AND w.owner_id = NEW.org_id)
+      )
+  ) THEN RAISE(ABORT, 'destination wallet is outside the transaction tenant at state transition; all wallets must share the same personal or organization tenant') END;
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_v10_ledger_entries_single_tenant
