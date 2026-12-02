@@ -28,7 +28,7 @@ export function parseUsdMinorUnits(value: unknown): number | null {
 export function parseCdfWholeAmountMinorUnits(value: unknown): number | null {
   if (typeof value !== 'string' || value.length === 0 || value.trim() !== value) return null;
 
-  const match = /^(\\d+)(?:\\.00)?$/.exec(value);
+  const match = /^(\d+)(?:\.00)?$/.exec(value);
   if (!match) return null;
 
   const whole = Number(match[1]);
