@@ -159,8 +159,8 @@ export function testFinancialPersistentRestart() {
     console.log('✓ Refund and append-only audit event survive database restart.');
     console.log('✓ Audit event UPDATE and DELETE are blocked by SQLite triggers.');
 
-    // Simulate an existing v8 file: keep its transactions, remove only v9
-    // lifecycle objects, and reopen through the additive schema migration.
+    // Simulate an existing v8 file: keep its transactions, remove v9 lifecycle
+    // and v10/v11 guard objects, then apply the additive migrations.
     const migrationFilename = join(directory, 'financial-v8.sqlite');
     let migrationDb = openFinancialDatabase(migrationFilename);
     const migrationNow = new Date().toISOString();
@@ -181,32 +181,33 @@ export function testFinancialPersistentRestart() {
       DROP TRIGGER IF EXISTS trg_v10_transactions_validate_single_tenant;
       DROP TRIGGER IF EXISTS trg_v10_transactions_revalidate_single_tenant;
       DROP TRIGGER IF EXISTS trg_v10_ledger_entries_single_tenant;
+      DROP TRIGGER IF EXISTS trg_v11_internal_transfer_posting_exact_wallets;
       DROP TABLE financial_lifecycle_events;
-      DELETE FROM schema_migrations WHERE version IN (9, 10);
+      DELETE FROM schema_migrations WHERE version IN (9, 10, 11);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(8, '${migrationNow}');
       PRAGMA user_version = 8;
     `);
     migrationDb.close();
 
     migrationDb = openFinancialDatabase(migrationFilename);
-    assert.equal(Number(migrationDb.pragma('user_version', { simple: true })), 10);
+    assert.equal(Number(migrationDb.pragma('user_version', { simple: true })), 11);
     assert.equal(
       (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v8-existing-transaction'").get() as {count:number}).count,
       0,
     );
     migrationDb.prepare(
-      "INSERT INTO transactions (id, user_id, transaction_type, status, source_wallet_id, amount_minor, fee_minor, currency, provider, description, created_at, updated_at) VALUES ('v10-new-transaction', 'v8-user', 'TRANSFER', 'CREATED', 'v8-wallet', 200, 0, 'USD', 'INTERNAL', 'New v10 transaction', ?, ?)"
+      "INSERT INTO transactions (id, user_id, transaction_type, status, source_wallet_id, amount_minor, fee_minor, currency, provider, description, created_at, updated_at) VALUES ('v11-new-transaction', 'v8-user', 'TRANSFER', 'CREATED', 'v8-wallet', 200, 0, 'USD', 'INTERNAL', 'New v11 transaction', ?, ?)"
     ).run(migrationNow, migrationNow);
     assert.equal(
-      (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v10-new-transaction' AND event_type = 'TRANSACTION_CREATED'").get() as {count:number}).count,
+      (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v11-new-transaction' AND event_type = 'TRANSACTION_CREATED'").get() as {count:number}).count,
       1,
     );
     assert.equal(
-      (migrationDb.prepare("SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 10").get() as {count:number}).count,
+      (migrationDb.prepare("SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 11").get() as {count:number}).count,
       1,
     );
     migrationDb.close();
-    console.log('✓ Existing v8 databases migrate additively to v10 without fabricated historical events.');
+    console.log('✓ Existing v8 databases migrate additively to v11 without fabricated historical events.');
   } finally {
     firstDb?.close();
     secondDb?.close();

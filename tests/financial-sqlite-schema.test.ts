@@ -53,9 +53,11 @@ export function testFinancialSqliteSchema() {
     addWallet('wallet-a', 'user-a', 10000);
     addWallet('wallet-b', 'user-a', 0);
     addWallet('wallet-other', 'user-b', 10000);
+    addWallet('wallet-a-secondary', 'user-a', 10000);
     addAccount('account-wallet-a', '2010-A', 'LIABILITY', 'wallet-a', 10000);
     addAccount('account-wallet-b', '2010-B', 'LIABILITY', 'wallet-b', 0);
     addAccount('account-wallet-other', '2010-C', 'LIABILITY', 'wallet-other', 10000);
+    addAccount('account-wallet-a-secondary', '2010-A2', 'LIABILITY', 'wallet-a-secondary', 10000);
     addAccount('account-cash', '1010', 'ASSET', null, 100000);
 
     assert.throws(
@@ -63,6 +65,76 @@ export function testFinancialSqliteSchema() {
       /new transactions must start in CREATED state/,
     );
     console.log('✓ SQL prevents transactions from bypassing the CREATED initial state.');
+
+    // Version 11 binds posted internal transfers to their exact source and destination
+    // wallet accounts, not merely to any wallet owned by the same tenant.
+    const rejectInternalPosting = (
+      id: string,
+      debitAccountId: string,
+      creditAccountId: string,
+      destinationWalletId: string,
+      fee: number,
+      expected: RegExp,
+    ) => {
+      const amount = 25;
+      const total = amount + fee;
+      addTransaction({ id, sourceWalletId: 'wallet-a', destinationWalletId, amount, fee });
+      sql.prepare("UPDATE transactions SET status = 'PENDING' WHERE id = ?").run(id);
+      sql.prepare(
+        "INSERT INTO wallet_reservations (transaction_id, wallet_id, currency, amount_minor, status, created_at, updated_at) VALUES (?, 'wallet-a', 'USD', ?, 'ACTIVE', ?, ?)"
+      ).run(id, total, now, now);
+
+      const batchId = `batch-${id}`;
+      sql.exec('SAVEPOINT v11_internal_transfer_guard');
+      try {
+        sql.prepare("UPDATE transactions SET status = 'PROCESSING' WHERE id = ?").run(id);
+        addBatch(batchId, id, 'POSTING', total);
+        addEntry(`debit-${id}`, batchId, debitAccountId, 'DEBIT', total);
+        addEntry(`credit-${id}`, batchId, creditAccountId, 'CREDIT', total);
+        assert.throws(
+          () => sql.prepare('UPDATE ledger_batches SET posted_at = ? WHERE id = ?').run(now, batchId),
+          expected,
+        );
+      } finally {
+        sql.exec('ROLLBACK TO v11_internal_transfer_guard');
+        sql.exec('RELEASE v11_internal_transfer_guard');
+      }
+      sql.prepare("UPDATE transactions SET status = 'CANCELLED' WHERE id = ?").run(id);
+    };
+
+    rejectInternalPosting(
+      'tx-v11-wrong-source',
+      'account-wallet-a-secondary',
+      'account-wallet-b',
+      'wallet-b',
+      0,
+      /source wallet and amount/,
+    );
+    rejectInternalPosting(
+      'tx-v11-wrong-destination',
+      'account-wallet-a',
+      'account-wallet-a-secondary',
+      'wallet-b',
+      0,
+      /destination wallet and amount/,
+    );
+    rejectInternalPosting(
+      'tx-v11-self-transfer',
+      'account-wallet-a',
+      'account-wallet-a',
+      'wallet-a',
+      0,
+      /distinct wallets and zero fee/,
+    );
+    rejectInternalPosting(
+      'tx-v11-fee-bearing',
+      'account-wallet-a',
+      'account-wallet-b',
+      'wallet-b',
+      1,
+      /distinct wallets and zero fee/,
+    );
+    console.log('✓ Internal postings must debit the exact source wallet and credit the exact destination wallet; self-transfers and fee-bearing postings fail closed.');
 
     sql.prepare('INSERT INTO financial_organizations(id, status, created_at) VALUES(?, ?, ?)').run('org-a', 'ACTIVE', now);
     sql.prepare('INSERT INTO organization_memberships(organization_id, user_id, role, status, can_transact, created_at) VALUES(?, ?, ?, ?, ?, ?)')

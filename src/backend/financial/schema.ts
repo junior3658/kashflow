@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export type FinancialDatabase = InstanceType<typeof Database>;
 
-export const FINANCIAL_SCHEMA_VERSION = 10;
+export const FINANCIAL_SCHEMA_VERSION = 11;
 
 const schema = String.raw`
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1164,6 +1164,63 @@ WHEN NOT EXISTS (
 BEGIN
   SELECT RAISE(ABORT, 'ledger account is outside the transaction tenant or inactive (personal/organization scope)');
 END;
+
+
+-- Version 11: bind every internal transfer posting to its immutable source and destination wallets.
+DROP TRIGGER IF EXISTS trg_v11_internal_transfer_posting_exact_wallets;
+CREATE TRIGGER IF NOT EXISTS trg_v11_internal_transfer_posting_exact_wallets
+BEFORE UPDATE OF posted_at ON ledger_batches
+WHEN OLD.posted_at IS NULL
+  AND NEW.posted_at IS NOT NULL
+  AND NEW.batch_type = 'POSTING'
+  AND EXISTS (
+    SELECT 1 FROM transactions t
+    WHERE t.id = NEW.transaction_id
+      AND t.provider = 'INTERNAL'
+      AND t.transaction_type = 'TRANSFER'
+  )
+BEGIN
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM transactions t
+    WHERE t.id = NEW.transaction_id
+      AND (
+        t.destination_wallet_id IS NULL
+        OR t.source_wallet_id = t.destination_wallet_id
+        OR t.fee_minor <> 0
+      )
+  ) THEN RAISE(ABORT, 'internal transfer posting requires distinct wallets and zero fee') END;
+
+  SELECT CASE WHEN (
+    SELECT COUNT(*) FROM ledger_entries WHERE batch_id = NEW.id
+  ) <> 2 THEN RAISE(ABORT, 'internal transfer posting must contain exactly two ledger lines') END;
+
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1
+    FROM transactions t
+    JOIN ledger_entries e ON e.batch_id = NEW.id
+    JOIN ledger_accounts a ON a.id = e.account_id
+    WHERE t.id = NEW.transaction_id
+      AND a.wallet_id = t.source_wallet_id
+      AND a.account_type = 'LIABILITY'
+      AND e.entry_type = 'DEBIT'
+      AND e.amount_minor = t.amount_minor
+      AND e.currency = t.currency
+  ) THEN RAISE(ABORT, 'internal transfer debit must match the transaction source wallet and amount') END;
+
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1
+    FROM transactions t
+    JOIN ledger_entries e ON e.batch_id = NEW.id
+    JOIN ledger_accounts a ON a.id = e.account_id
+    WHERE t.id = NEW.transaction_id
+      AND a.wallet_id = t.destination_wallet_id
+      AND a.account_type = 'LIABILITY'
+      AND e.entry_type = 'CREDIT'
+      AND e.amount_minor = t.amount_minor
+      AND e.currency = t.currency
+  ) THEN RAISE(ABORT, 'internal transfer credit must match the transaction destination wallet and amount') END;
+END;
+
 
 `;
 

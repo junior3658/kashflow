@@ -1,4 +1,4 @@
-# SQLite financial schema and partial persistent transfer engine (version 10)
+# SQLite financial schema and partial persistent transfer engine (version 11)
 
 ## Current implementation status — 2 December 2026
 
@@ -171,3 +171,11 @@ Version 10 closes a cross-scope gap in the persistent transaction guards. A pers
 The ledger-entry guard applies the same scope rule to every wallet-linked line in a new posting: personal postings may use only the user's personal wallet accounts; organization postings may use only that organization's wallet accounts. Shared system accounts without a wallet link remain available for clearing and platform accounting. Exact reversals remain permitted only against the original posted batch's corresponding account/currency/amount/opposite-direction lines, including after membership revocation.
 
 This prevents an organization member from routing value between their personal wallet and the organization's wallet by setting org_id, even when both wallets are individually accessible to that member. The migration is additive: it introduces stricter triggers and does not rewrite balances, transactions or historical ledger entries.
+
+## Version 11 — exact internal-transfer wallet binding
+
+Version 11 adds a posting-time SQLite guard for persistent internal wallet transfers. A new POSTING batch is rejected unless the immutable transaction intent names two distinct wallets, has zero fees, and contains exactly two ledger lines: one DEBIT to the source wallet's linked LIABILITY account for the transaction amount, and one CREDIT to the destination wallet's linked LIABILITY account for the same amount and currency.
+
+This closes a same-tenant redirection gap: version 10 prevented mixing personal and organization wallets, but it still allowed a direct SQL posting to substitute a different wallet belonging to the same user or organization. Version 11 binds the ledger lines to the exact wallet IDs recorded on the transaction. Extra system-account lines, self-transfers, fee-bearing internal transfers, source substitution and destination substitution fail closed.
+
+The guard applies only when an unposted INTERNAL/TRANSFER POSTING batch is marked posted. Exact REVERSAL batches remain governed by the existing full inverse-multiset check and refund path. The migration is additive and does not rewrite posted historical batches or wallet balances. Provider settlement remains disabled pending cryptographically verified provider evidence and independent reconciliation.
