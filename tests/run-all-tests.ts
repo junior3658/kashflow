@@ -13,6 +13,7 @@ import { testAuthOriginGuard } from './auth-origin.test';
 import { testFinancialSqliteSchema } from './financial-sqlite-schema.test';
 import { testFinancialWalletProvisioning } from './financial-wallet-provisioning.test';
 import { testFinancialPersistentTransactions } from './financial-persistent-transactions.test';
+import { testFinancialConcurrentConnections } from './financial-concurrency.test';
 import { testMoneyMinorUnits } from './money.test';
 import { testFinancialPersistentRestart } from './financial-restart.test';
 
@@ -29,6 +30,7 @@ async function runAll() {
     testFinancialSqliteSchema();
     testFinancialWalletProvisioning();
     testFinancialPersistentTransactions();
+    await testFinancialConcurrentConnections();
     testFinancialPersistentRestart();
     testMoneyMinorUnits();
     await testTransactionSafety();
