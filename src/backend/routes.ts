@@ -15,7 +15,7 @@ import { AIOrchestrator } from './ai/orchestrator';
 import { SecurityAuditSuite } from './security/audit-scenarios';
 import { LedgerEngine } from './ledger';
 import { getFinancialRepository } from './financial/repository';
-import { parseUsdMinorUnits } from './money';
+import { parseCdfWholeAmountMinorUnits, parseUsdMinorUnits } from './money';
 import { LLMProvider } from './ai/llm-provider';
 import { registerAccount, verifyEmail, loginAccount, resendVerification, setSessionCookie, clearSessionCookie, revokeSession, publicUser, SESSION_COOKIE_NAME } from './auth/store';
 import { enforceSameOriginWrites, requireAuth, readCookie } from './auth/middleware';
@@ -316,20 +316,19 @@ apiRouter.post('/payments/shwary/callback', (req: Request, res: Response) => {
 apiRouter.post('/payments/shwary/encashment', async (req: Request, res: Response) => {
   try {
     const { amount, currency, phone } = req.body;
-    const numericAmount = Number(amount);
-
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-      return res.status(400).json({ error: 'A positive amount is required.' });
-    }
     if (currency !== 'CDF') {
       return res.status(400).json({ error: 'The currently documented Shwary DRC collection flow supports CDF only.' });
+    }
+    const amountCents = parseCdfWholeAmountMinorUnits(amount);
+    if (amountCents === null) {
+      return res.status(400).json({ error: 'Amount must be a positive whole-number CDF string, optionally ending in .00.' });
     }
     if (typeof phone !== 'string' || !phone.trim()) {
       return res.status(400).json({ error: 'A customer phone number is required.' });
     }
 
     const result = await shwaryAdapter.requestEncashment({
-      amountCents: Math.round(numericAmount * 100),
+      amountCents,
       currency: 'CDF',
       customerPhone: phone,
     });
