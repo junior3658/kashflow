@@ -1044,7 +1044,7 @@ BEGIN
       AND m.status = 'ACTIVE'
       AND m.can_transact = 1
       AND o.status = 'ACTIVE'
-  ) THEN RAISE(ABORT, 'organization transaction requires active transaction membership') END;
+  ) THEN RAISE(ABORT, 'organization transaction requires active organization membership with transaction permission') END;
 
   SELECT CASE WHEN EXISTS (
     SELECT 1
@@ -1071,7 +1071,7 @@ BEGIN
       AND m.status = 'ACTIVE'
       AND m.can_transact = 1
       AND o.status = 'ACTIVE'
-  ) THEN RAISE(ABORT, 'organization transaction requires active transaction membership at state transition') END;
+  ) THEN RAISE(ABORT, 'organization transaction requires active organization membership at state transition with transaction permission') END;
 
   SELECT CASE WHEN EXISTS (
     SELECT 1
@@ -1140,7 +1140,7 @@ WHEN NOT EXISTS (
     )
 )
 BEGIN
-  SELECT RAISE(ABORT, 'ledger account is outside the transaction personal or organization tenant scope');
+  SELECT RAISE(ABORT, 'ledger account is outside the transaction tenant or inactive (personal/organization scope)');
 END;
 
 `;

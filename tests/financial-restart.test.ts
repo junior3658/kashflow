@@ -195,7 +195,7 @@ export function testFinancialPersistentRestart() {
       0,
     );
     migrationDb.prepare(
-      "INSERT INTO transactions (id, user_id, transaction_type, status, source_wallet_id, amount_minor, fee_minor, currency, provider, description, created_at, updated_at) VALUES ('v9-new-transaction', 'v8-user', 'TRANSFER', 'CREATED', 'v8-wallet', 200, 0, 'USD', 'INTERNAL', 'New v9 transaction', ?, ?)"
+      "INSERT INTO transactions (id, user_id, transaction_type, status, source_wallet_id, amount_minor, fee_minor, currency, provider, description, created_at, updated_at) VALUES ('v10-new-transaction', 'v8-user', 'TRANSFER', 'CREATED', 'v8-wallet', 200, 0, 'USD', 'INTERNAL', 'New v10 transaction', ?, ?)"
     ).run(migrationNow, migrationNow);
     assert.equal(
       (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v9-new-transaction' AND event_type = 'TRANSACTION_CREATED'").get() as {count:number}).count,
@@ -206,7 +206,7 @@ export function testFinancialPersistentRestart() {
       1,
     );
     migrationDb.close();
-    console.log('✓ Existing v8 databases migrate additively to v9 without fabricated historical events.');
+    console.log('✓ Existing v8 databases migrate additively to v10 without fabricated historical events.');
   } finally {
     firstDb?.close();
     secondDb?.close();

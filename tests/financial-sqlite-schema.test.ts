@@ -109,7 +109,7 @@ export function testFinancialSqliteSchema() {
       addBatch('batch-org-ledger-mixed', 'tx-org-ledger-mixed', 'POSTING', 25);
       assert.throws(
         () => addEntry('entry-org-ledger-mixed-personal', 'batch-org-ledger-mixed', 'account-wallet-a', 'DEBIT', 25),
-        /personal or organization tenant scope/,
+        /outside the transaction tenant or inactive/,
       );
     } finally {
       sql.exec('ROLLBACK TO v10_tenant_scope');
