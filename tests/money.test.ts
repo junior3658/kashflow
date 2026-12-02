@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseUsdMinorUnits } from '../src/backend/money';
+import { parseCdfWholeAmountMinorUnits, parseUsdMinorUnits } from '../src/backend/money';
 
 export function testMoneyMinorUnits() {
   console.log('--- RUNNING EXACT MONEY PARSING TESTS ---');
@@ -19,5 +19,20 @@ export function testMoneyMinorUnits() {
   }
   assert.equal(parseUsdMinorUnits(1.25), null);
   assert.equal(parseUsdMinorUnits(null), null);
+
+  assert.equal(parseCdfWholeAmountMinorUnits('10'), 1000);
+  assert.equal(parseCdfWholeAmountMinorUnits('10.00'), 1000);
+  assert.equal(parseCdfWholeAmountMinorUnits('00010.00'), 1000);
+  assert.equal(parseCdfWholeAmountMinorUnits('90071992547409'), 9007199254740900);
+  for (const invalid of [
+    '', ' ', ' 10', '10 ', '0', '0.00', '-10', '+10',
+    '10.0', '10.01', '10.000', '1e2', '90071992547410',
+  ]) {
+    assert.equal(parseCdfWholeAmountMinorUnits(invalid), null, `Expected CDF amount ${JSON.stringify(invalid)} to be rejected`);
+  }
+  assert.equal(parseCdfWholeAmountMinorUnits(10), null);
+  assert.equal(parseCdfWholeAmountMinorUnits(null), null);
+
   console.log('✓ Decimal strings convert exactly to integer minor units; excess precision and unsafe values are rejected.');
+  console.log('✓ Shwary CDF collection accepts only positive whole-unit decimal strings without floating-point rounding.');
 }
