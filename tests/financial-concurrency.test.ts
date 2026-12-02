@@ -46,6 +46,11 @@ function runConcurrentWorkers(databasePath: string, tasks: WorkerTask[]): Promis
       resolveExit = resolve;
       rejectExit = reject;
     });
+    // Workers can fail before the later Promise.all calls are attached; register
+    // rejection handlers immediately while preserving the original promises.
+    void ready.catch(() => undefined);
+    void result.catch(() => undefined);
+    void exited.catch(() => undefined);
 
     worker.on('message', (message: { type?: string; result?: WorkerResult }) => {
       if (message?.type === 'ready' && !readySeen) {
