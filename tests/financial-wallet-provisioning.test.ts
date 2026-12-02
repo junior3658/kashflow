@@ -108,8 +108,8 @@ export function testFinancialWalletProvisioning() {
       INSERT INTO transactions (
         id, user_id, org_id, transaction_type, status, source_wallet_id, destination_wallet_id,
         amount_minor, fee_minor, currency, provider, description, created_at, updated_at
-      ) VALUES (?, ?, 'org_business-user', 'TRANSFER', 'CREATED', ?, ?, 100, 0, 'USD', 'INTERNAL', 'Tenant isolation test', ?, ?)
-    `).run(id, userId, businessWalletId, 'wlt_business-user_usd', createdAt, createdAt);
+      ) VALUES (?, ?, 'org_business-user', 'TRANSFER', 'CREATED', ?, NULL, 100, 0, 'USD', 'INTERNAL', 'Tenant isolation test', ?, ?)
+    `).run(id, userId, businessWalletId, createdAt, createdAt);
     assert.doesNotThrow(() => insertOrganizationTransaction('tx_org_owner', 'business-user'));
     assert.throws(() => insertOrganizationTransaction('tx_org_intruder', 'intruder-user'), /active organization membership/);
 
