@@ -179,3 +179,15 @@ Version 11 adds a posting-time SQLite guard for persistent internal wallet trans
 This closes a same-tenant redirection gap: version 10 prevented mixing personal and organization wallets, but it still allowed a direct SQL posting to substitute a different wallet belonging to the same user or organization. Version 11 binds the ledger lines to the exact wallet IDs recorded on the transaction. Extra system-account lines, self-transfers, fee-bearing internal transfers, source substitution and destination substitution fail closed.
 
 The guard applies only when an unposted INTERNAL/TRANSFER POSTING batch is marked posted. Exact REVERSAL batches remain governed by the existing full inverse-multiset check and refund path. The migration is additive and does not rewrite posted historical batches or wallet balances. Provider settlement remains disabled pending cryptographically verified provider evidence and independent reconciliation.
+
+## Multi-connection concurrency regression coverage — 2 December 2026
+
+The test suite now launches independent Node worker threads, each opening its own SQLite connection to the same temporary database. Each worker applies the same connection pragmas as the repository (foreign keys enabled, WAL mode, FULL synchronous durability and a 5-second busy timeout) before competing operations are released from a common start barrier.
+
+The regression scenarios cover:
+
+- Two simultaneous reservations of 700 minor units against a 1,000-unit source wallet: exactly one reservation may succeed; the other must remain CREATED and the aggregate pending debit must remain within the available balance.
+- Two simultaneous draft requests with the same user, idempotency key and canonical payload: both callers must receive the same transaction ID and only one idempotency row may exist.
+- Two simultaneous refund retries for one completed transfer: both callers may observe REFUNDED, but exactly one posted reversal batch and one immutable refund audit event may exist.
+
+The worker harness is included in the regular `npm test` runner. Adding the regression cases does not itself prove they pass; the CI run for the resulting branch commit must be observed before treating the concurrency guarantees as validated. The test uses a disposable file-backed database and does not touch a production or developer database.
