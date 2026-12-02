@@ -80,3 +80,9 @@ The `POST /transfers/draft` API now requires an explicit destination wallet ID a
 - Regression tests cover cross-tenant ledger entry rejection, reservation initial state, transaction/batch currency match, revocation races, exact post-revocation reversals, PayPal fail-closed behavior and Shwary HTTP 2xx non-settlement.
 
 These changes harden database/provider boundaries but do not yet migrate the application transaction engine, reservation lifecycle or ledger posting from Maps to SQLite. The current branch head still requires an observed CI run before the latest commits can be called validated.
+
+## Exact Shwary CDF collection amount boundary — 2 December 2026
+
+The documented Shwary DRC collection adapter accepts whole CDF units only. The API now accepts a decimal **string** such as `"10"` or `"10.00"`, converts it directly to the adapter's integer minor-unit representation, and rejects JSON numbers, fractional CDF values, exponent notation, whitespace and unsafe integers. It no longer uses `Number()` plus `Math.round()`, which could silently change the requested collection amount.
+
+This is an input-precision correction only. A successful HTTP response remains `PENDING_PROVIDER_CONFIRMATION`; it does not create a transaction posting, credit a wallet or mark a transaction `SUCCEEDED`. Signed callback verification and independent reconciliation are still required.
