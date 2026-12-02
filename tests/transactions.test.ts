@@ -135,11 +135,37 @@ export async function testTransactionSafety() {
   const membershipTestOrgId = `org_${membershipTestUserId}`;
   const membershipTestWalletId = `wlt_${membershipTestOrgId}_usd`;
   const membershipTestPersonalWalletId = `wlt_${membershipTestUserId}_usd`;
+  const membershipTestBusinessDestinationId = `wlt_${membershipTestOrgId}_usd_secondary`;
   const membershipTestCreatedAt = new Date().toISOString();
   const financialRepository = getFinancialRepository();
   financialRepository.provisionPersonalWallets(membershipTestUserId, membershipTestCreatedAt);
   financialRepository.provisionBusinessWallet(
     membershipTestUserId, membershipTestOrgId, 'Membership authorization test', membershipTestCreatedAt,
+  );
+
+  // Create a second zero-balance wallet inside the same organization so this
+  // integration test exercises a valid organization-to-organization transfer.
+  const financialSql = (financialRepository as unknown as { sql: any }).sql;
+  financialSql.prepare(`
+    INSERT INTO wallets (
+      id, owner_type, owner_id, wallet_type, currency, name,
+      internal_balance_minor, provider_balance_status, pending_debits_minor,
+      pending_credits_minor, is_simulated, status, created_at, updated_at
+    ) VALUES (?, 'ORGANIZATION', ?, 'BUSINESS', 'USD', ?, 0, 'NOT_SYNCED', 0, 0, 0, 'ACTIVE', ?, ?)
+  `).run(
+    membershipTestBusinessDestinationId, membershipTestOrgId,
+    'Membership Test Secondary Treasury', membershipTestCreatedAt, membershipTestCreatedAt,
+  );
+  financialSql.prepare(`
+    INSERT INTO ledger_accounts (
+      id, code, name, account_type, currency, wallet_id, balance_minor, created_at
+    ) VALUES (?, ?, ?, 'LIABILITY', 'USD', ?, 0, ?)
+  `).run(
+    `la_${membershipTestBusinessDestinationId}`,
+    `WALLET_${membershipTestBusinessDestinationId}`,
+    'Membership Test Secondary Treasury Liability',
+    membershipTestBusinessDestinationId,
+    membershipTestCreatedAt,
   );
 
   // A legacy in-memory idempotency key must not shadow a persistent-wallet transfer.
@@ -149,8 +175,8 @@ export async function testTransactionSafety() {
     userId: membershipTestUserId,
     orgId: membershipTestOrgId,
     type: 'TRANSFER' as const,
-    sourceWalletId: membershipTestPersonalWalletId,
-    destinationWalletId: membershipTestWalletId,
+    sourceWalletId: membershipTestWalletId,
+    destinationWalletId: membershipTestBusinessDestinationId,
     amount: 100,
     currency: 'USD' as const,
     provider: 'INTERNAL' as const,
@@ -217,7 +243,7 @@ export async function testTransactionSafety() {
   });
   const authorizedBusinessDraft = TransactionEngine.createDraft({
     userId: membershipTestUserId, orgId: membershipTestOrgId, type: 'TRANSFER',
-    sourceWalletId: membershipTestWalletId, destinationWalletId: membershipTestPersonalWalletId,
+    sourceWalletId: membershipTestWalletId, destinationWalletId: membershipTestBusinessDestinationId,
     amount: 100, currency: 'USD', provider: 'INTERNAL',
     description: 'Authorized persistent organization member access',
     idempotencyKey: `authorized-membership-${randomUUID()}`,
@@ -231,7 +257,7 @@ export async function testTransactionSafety() {
   try {
     TransactionEngine.createDraft({
       userId: membershipTestUserId, orgId: membershipTestOrgId, type: 'TRANSFER',
-      sourceWalletId: membershipTestWalletId, destinationWalletId: membershipTestPersonalWalletId,
+      sourceWalletId: membershipTestWalletId, destinationWalletId: membershipTestBusinessDestinationId,
       amount: 100, currency: 'USD', provider: 'INTERNAL',
       description: 'Revoked membership must not authorize a new draft',
       idempotencyKey: `revoked-membership-${randomUUID()}`,
