@@ -63,7 +63,7 @@ export async function testAuthVerificationConcurrency() {
     );
     seedAuthDb.close();
 
-    const { verifyEmail, loginAccount, getSessionUserId, publicUser, registerAccount, setSessionCookie } = await import('../src/backend/auth/store');
+    const { verifyEmail, loginAccount, getSessionUserId, publicUser, registerAccount, setSessionCookie, clearSessionCookie } = await import('../src/backend/auth/store');
     const { db } = await import('../src/backend/db');
     const revokedBusinessToken = await loginAccount(revokedBusinessEmail, revokedBusinessPassword);
     if (getSessionUserId(revokedBusinessToken) !== revokedBusinessUserId) {
@@ -188,6 +188,14 @@ export async function testAuthVerificationConcurrency() {
     }, 'test-session-token');
     if (cookieOptions?.secure !== true || cookieOptions.httpOnly !== true || cookieOptions.sameSite !== 'lax') {
       throw new Error('HTTPS session cookies must be Secure, HttpOnly and SameSite=Lax.');
+    }
+    let clearedCookieOptions: Record<string, unknown> | undefined;
+    clearSessionCookie({
+      clearCookie: (_name: string, options: Record<string, unknown>) => { clearedCookieOptions = options; },
+    });
+    if (clearedCookieOptions?.secure !== true || clearedCookieOptions.httpOnly !== true ||
+        clearedCookieOptions.sameSite !== 'lax' || clearedCookieOptions.path !== '/') {
+      throw new Error('HTTPS logout must clear the cookie with the same Secure, HttpOnly, SameSite and Path attributes.');
     }
     process.env.APP_URL = 'http://localhost:3000';
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;

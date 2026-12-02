@@ -1,6 +1,6 @@
 # KASHFLOW — Development Status & Tracking Matrix
 
-**Date**: December 1, 2026  
+**Date**: December 2, 2026  
 **Platform**: KASHFLOW — AI-Powered Financial Orchestration Platform  
 **Architecture**: Modular Monolith prototype (Full-stack TypeScript / Node Express + React 19 + Tailwind CSS v4)
 
@@ -25,7 +25,7 @@
 | **Personal Experience** | P0 | PROTOTYPE | Dashboard and user flows are present; payment actions must be distinguished from local demo operations |
 | **Business Experience** | P0 | PROTOTYPE | Business dashboard and demo workflows; production multi-tenant authorization and live payout integration remain incomplete |
 | **Admin Experience** | P1 | PROTOTYPE | Admin views use local/demo state and are not a production operations console |
-| **Financial & Security Audit** | P0 | TEST SUITE + CREATOR-SCOPED AUDIT API | Persistent transaction creators can read v9 lifecycle and refund events via authenticated audit endpoint; organization-wide access is not granted; tests and CI still require confirmation for the latest change; not a security certification |
+| **Financial & Security Audit** | P0 | TEST SUITE + CREATOR-SCOPED AUDIT API | Persistent transaction creators can read lifecycle and refund events via authenticated audit endpoint; v10 rejects mixed personal/business wallet scope; organization-wide access is not granted; not a security certification |
 | **Acceptance & QA Report** | P0 | DOCUMENTED | Prototype review and known limitations documented; no independent production acceptance claimed |
 
 ---
@@ -37,7 +37,7 @@
 - [x] **Idempotency (persistent internal USD path)**: Per-user keys are immutable and bound to a canonical request fingerprint; competing reservations are serialized by SQLite.
 - [x] **Balance Provenance**: Persistent internal ledger, simulated demo balances and provider-reported balances are surfaced separately; unverified provider values are not authoritative.
 - [x] **Exact USD API Arithmetic**: Decimal strings with at most two fractional digits are converted directly to integer cents; numeric JSON values and excess precision are rejected.
-- [x] **Organization Boundary (persistent path)**: SQL revalidates active membership, transaction permission, wallet ownership and ledger-account tenant scope.
+- [x] **Organization Boundary (persistent path)**: SQL enforces one owner scope per transaction (personal OR organization), revalidates active membership and transaction permission, and rejects mixed personal/business wallet or ledger lines.
 - [ ] **Full Financial Cutover**: Legacy Maps/demo flows, non-USD transfer posting, fee settlement and provider settlement are not yet migrated or enabled. Persistent internal refunds are limited to zero-fee internal USD transfers.
 - [x] **Creator-Scoped Audit Timeline**: Authenticated transaction creators can read lifecycle and refund audit records; requests outside the creator scope return 404.
 - [ ] **Production Operations**: Shared rate limiting, signed provider webhooks, independent reconciliation, backups, monitoring and recovery procedures remain required.

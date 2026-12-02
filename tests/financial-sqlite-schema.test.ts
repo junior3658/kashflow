@@ -71,11 +71,57 @@ export function testFinancialSqliteSchema() {
       .run(now, now);
     addAccount('account-wallet-org', '2010-ORG', 'LIABILITY', 'wallet-org', 10000);
 
+    // Version 10 forbids mixing personal and organization wallets even when the
+    // initiating user is a member of that organization.
+    assert.throws(
+      () => addTransaction({
+        id: 'tx-mixed-personal-to-org', userId: 'user-a', orgId: 'org-a',
+        sourceWalletId: 'wallet-a', destinationWalletId: 'wallet-org',
+      }),
+      /same personal or organization tenant/,
+    );
+    assert.throws(
+      () => addTransaction({
+        id: 'tx-mixed-org-to-personal', userId: 'user-a', orgId: 'org-a',
+        sourceWalletId: 'wallet-org', destinationWalletId: 'wallet-a',
+      }),
+      /same personal or organization tenant/,
+    );
+    console.log('✓ Personal and organization wallets cannot be mixed in one transaction.');
+
     assert.throws(
       () => addTransaction({ id: 'tx-org-impersonation', userId: 'user-b', orgId: 'org-a', sourceWalletId: 'wallet-org', destinationWalletId: null }),
       /active organization membership/,
     );
     addTransaction({ id: 'tx-org-member', userId: 'user-a', orgId: 'org-a', sourceWalletId: 'wallet-org', destinationWalletId: null });
+
+    // A personal wallet account must not be inserted into an organization posting,
+    // even though the same user owns that personal wallet and is an org member.
+    addTransaction({
+      id: 'tx-org-ledger-mixed', userId: 'user-a', orgId: 'org-a',
+      sourceWalletId: 'wallet-org', destinationWalletId: null, amount: 25,
+    });
+    sql.prepare("UPDATE transactions SET status = 'PENDING' WHERE id = 'tx-org-ledger-mixed'").run();
+    sql.prepare("INSERT INTO wallet_reservations (transaction_id, wallet_id, currency, amount_minor, status, created_at, updated_at) VALUES ('tx-org-ledger-mixed', 'wallet-org', 'USD', 25, 'ACTIVE', ?, ?)").run(now, now);
+    sql.exec('SAVEPOINT v10_tenant_scope');
+    try {
+      sql.prepare("UPDATE transactions SET status = 'PROCESSING' WHERE id = 'tx-org-ledger-mixed'").run();
+      addBatch('batch-org-ledger-mixed', 'tx-org-ledger-mixed', 'POSTING', 25);
+      assert.throws(
+        () => addEntry('entry-org-ledger-mixed-personal', 'batch-org-ledger-mixed', 'account-wallet-a', 'DEBIT', 25),
+        /personal or organization tenant scope/,
+      );
+    } finally {
+      sql.exec('ROLLBACK TO v10_tenant_scope');
+      sql.exec('RELEASE v10_tenant_scope');
+    }
+    sql.prepare("UPDATE transactions SET status = 'CANCELLED' WHERE id = 'tx-org-ledger-mixed'").run();
+    assert.equal(
+      (sql.prepare("SELECT pending_debits_minor FROM wallets WHERE id = 'wallet-org'").get() as {pending_debits_minor:number}).pending_debits_minor,
+      0,
+    );
+    console.log('✓ Organization ledger postings cannot contain a member personal-wallet line.');
+
     sql.prepare("INSERT INTO organization_memberships(organization_id, user_id, role, status, can_transact, created_at) VALUES('org-a', 'user-c', 'EMPLOYEE', 'ACTIVE', 0, ?)").run(now);
     assert.throws(
       () => addTransaction({ id: 'tx-org-employee-denied', userId: 'user-c', orgId: 'org-a', sourceWalletId: 'wallet-org', destinationWalletId: null }),

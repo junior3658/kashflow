@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export type FinancialDatabase = InstanceType<typeof Database>;
 
-export const FINANCIAL_SCHEMA_VERSION = 9;
+export const FINANCIAL_SCHEMA_VERSION = 10;
 
 const schema = String.raw`
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1027,6 +1027,122 @@ BEGIN
     NEW.provider, NEW.provider_event_id, COALESCE(NEW.reconciled_at, NEW.received_at)
   FROM transactions t WHERE t.id = NEW.transaction_id;
 END;
+
+-- Version 10: a transaction belongs to exactly one wallet-owner scope.
+-- Personal transactions may use only wallets owned by the initiating user.
+-- Organization transactions may use only wallets owned by that organization.
+-- This prevents a member from mixing personal and business balances in one posting.
+CREATE TRIGGER IF NOT EXISTS trg_v10_transactions_validate_single_tenant
+BEFORE INSERT ON transactions
+BEGIN
+  SELECT CASE WHEN NEW.org_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM organization_memberships m
+    JOIN financial_organizations o ON o.id = m.organization_id
+    WHERE m.organization_id = NEW.org_id
+      AND m.user_id = NEW.user_id
+      AND m.status = 'ACTIVE'
+      AND m.can_transact = 1
+      AND o.status = 'ACTIVE'
+  ) THEN RAISE(ABORT, 'organization transaction requires active transaction membership') END;
+
+  SELECT CASE WHEN EXISTS (
+    SELECT 1
+    FROM wallets w
+    WHERE w.id IN (NEW.source_wallet_id, NEW.destination_wallet_id)
+      AND (
+        w.status <> 'ACTIVE'
+        OR (NEW.org_id IS NULL AND (w.owner_type <> 'USER' OR w.owner_id <> NEW.user_id))
+        OR (NEW.org_id IS NOT NULL AND (w.owner_type <> 'ORGANIZATION' OR w.owner_id <> NEW.org_id))
+      )
+  ) THEN RAISE(ABORT, 'transaction wallets must share the same personal or organization tenant') END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_v10_transactions_revalidate_single_tenant
+BEFORE UPDATE OF status ON transactions
+WHEN NEW.status IN ('PENDING', 'PROCESSING')
+BEGIN
+  SELECT CASE WHEN NEW.org_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM organization_memberships m
+    JOIN financial_organizations o ON o.id = m.organization_id
+    WHERE m.organization_id = NEW.org_id
+      AND m.user_id = NEW.user_id
+      AND m.status = 'ACTIVE'
+      AND m.can_transact = 1
+      AND o.status = 'ACTIVE'
+  ) THEN RAISE(ABORT, 'organization transaction requires active transaction membership at state transition') END;
+
+  SELECT CASE WHEN EXISTS (
+    SELECT 1
+    FROM wallets w
+    WHERE w.id IN (NEW.source_wallet_id, NEW.destination_wallet_id)
+      AND (
+        w.status <> 'ACTIVE'
+        OR (NEW.org_id IS NULL AND (w.owner_type <> 'USER' OR w.owner_id <> NEW.user_id))
+        OR (NEW.org_id IS NOT NULL AND (w.owner_type <> 'ORGANIZATION' OR w.owner_id <> NEW.org_id))
+      )
+  ) THEN RAISE(ABORT, 'transaction wallets must share the same personal or organization tenant at state transition') END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_v10_ledger_entries_single_tenant
+BEFORE INSERT ON ledger_entries
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM ledger_batches b
+  JOIN transactions t ON t.id = b.transaction_id
+  JOIN ledger_accounts a ON a.id = NEW.account_id
+  LEFT JOIN wallets w ON w.id = a.wallet_id
+  WHERE b.id = NEW.batch_id
+    AND b.currency = NEW.currency
+    AND t.currency = NEW.currency
+    AND (
+      a.wallet_id IS NULL
+      OR (
+        b.batch_type = 'REVERSAL'
+        AND EXISTS (
+          SELECT 1
+          FROM ledger_batches original
+          JOIN ledger_entries original_entry ON original_entry.batch_id = original.id
+          WHERE original.id = b.reversal_of_batch_id
+            AND original.transaction_id = b.transaction_id
+            AND original.batch_type = 'POSTING'
+            AND original.posted_at IS NOT NULL
+            AND original_entry.account_id = NEW.account_id
+            AND original_entry.currency = NEW.currency
+            AND original_entry.amount_minor = NEW.amount_minor
+            AND original_entry.entry_type = CASE NEW.entry_type
+              WHEN 'DEBIT' THEN 'CREDIT' ELSE 'DEBIT' END
+        )
+      )
+      OR (
+        b.batch_type = 'POSTING'
+        AND w.status = 'ACTIVE'
+        AND (
+          (t.org_id IS NULL AND w.owner_type = 'USER' AND w.owner_id = t.user_id)
+          OR (
+            t.org_id IS NOT NULL
+            AND w.owner_type = 'ORGANIZATION'
+            AND w.owner_id = t.org_id
+            AND EXISTS (
+              SELECT 1
+              FROM organization_memberships m
+              JOIN financial_organizations o ON o.id = m.organization_id
+              WHERE m.organization_id = t.org_id
+                AND m.user_id = t.user_id
+                AND m.status = 'ACTIVE'
+                AND m.can_transact = 1
+                AND o.status = 'ACTIVE'
+            )
+          )
+        )
+      )
+    )
+)
+BEGIN
+  SELECT RAISE(ABORT, 'ledger account is outside the transaction personal or organization tenant scope');
+END;
+
 `;
 
 export function openFinancialDatabase(

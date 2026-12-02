@@ -178,15 +178,18 @@ export function testFinancialPersistentRestart() {
       DROP TRIGGER IF EXISTS trg_financial_lifecycle_provider_event_received;
       DROP TRIGGER IF EXISTS trg_financial_lifecycle_provider_verification;
       DROP TRIGGER IF EXISTS trg_financial_lifecycle_provider_reconciliation;
+      DROP TRIGGER IF EXISTS trg_v10_transactions_validate_single_tenant;
+      DROP TRIGGER IF EXISTS trg_v10_transactions_revalidate_single_tenant;
+      DROP TRIGGER IF EXISTS trg_v10_ledger_entries_single_tenant;
       DROP TABLE financial_lifecycle_events;
-      DELETE FROM schema_migrations WHERE version = 9;
+      DELETE FROM schema_migrations WHERE version IN (9, 10);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(8, '${migrationNow}');
       PRAGMA user_version = 8;
     `);
     migrationDb.close();
 
     migrationDb = openFinancialDatabase(migrationFilename);
-    assert.equal(Number(migrationDb.pragma('user_version', { simple: true })), 9);
+    assert.equal(Number(migrationDb.pragma('user_version', { simple: true })), 10);
     assert.equal(
       (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v8-existing-transaction'").get() as {count:number}).count,
       0,
@@ -199,7 +202,7 @@ export function testFinancialPersistentRestart() {
       1,
     );
     assert.equal(
-      (migrationDb.prepare("SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 9").get() as {count:number}).count,
+      (migrationDb.prepare("SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 10").get() as {count:number}).count,
       1,
     );
     migrationDb.close();

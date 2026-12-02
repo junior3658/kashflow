@@ -77,29 +77,28 @@ function session(userId: string) {
   return token;
 }
 
-export function setSessionCookie(res: any, token: string) {
+function sessionCookieOptions() {
   let configuredHttps = false;
   try {
     configuredHttps = new URL(process.env.APP_URL || 'http://localhost:3000').protocol === 'https:';
   } catch {
     // A malformed APP_URL must not disable Secure cookies in production.
   }
-  res.cookie(COOKIE, token, {
+  return {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production' || configuredHttps,
-    sameSite: 'lax',
+    sameSite: 'lax' as const,
     path: '/',
-    maxAge: SESSION_MS,
-  });
+  };
+}
+
+export function setSessionCookie(res: any, token: string) {
+  res.cookie(COOKIE, token, { ...sessionCookieOptions(), maxAge: SESSION_MS });
 }
 
 export function clearSessionCookie(res: any) {
-  res.clearCookie(COOKIE, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-  });
+  // Use the same Secure/HttpOnly/SameSite/Path attributes as the issued cookie.
+  res.clearCookie(COOKIE, sessionCookieOptions());
 }
 
 export function getSessionUserId(token?: string) {

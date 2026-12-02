@@ -1,6 +1,6 @@
-# SQLite financial schema and partial persistent transfer engine (version 9)
+# SQLite financial schema and partial persistent transfer engine (version 10)
 
-## Current implementation status — 30 November 2026
+## Current implementation status — 2 December 2026
 
 The financial SQLite repository is now used for provisioned-wallet reads and for **zero-fee USD internal wallet-to-wallet transfers**. The persistent path atomically stores draft intent and per-user idempotency, reserves funds on PENDING, posts balanced debit/credit ledger entries, updates wallet and liability-account projections, consumes the reservation and marks SUCCEEDED. Owner-scoped cancellation releases an active reservation. Amounts enter the API as exact decimal strings and are stored as integer minor units.
 
@@ -163,3 +163,11 @@ The lifecycle table is an internal audit primitive, not a complete compliance or
 The authenticated `GET /api/v1/transactions/:id/audit` endpoint exposes the database-generated lifecycle timeline and the richer refund audit records only to the transaction creator. It returns a 404 for a missing transaction or a transaction outside the authenticated user's scope. It does not infer organization-wide audit access from role names or membership alone; a separate explicit organization audit policy is required before exposing the timeline to other members.
 
 The repository query scopes both event tables to the transaction and creator. The endpoint does not expose provider payloads, session data, or transaction metadata. Provider identifiers already recorded in the lifecycle table remain visible to the creator as traceability fields.
+
+## Version 10 — strict single-tenant wallet scope
+
+Version 10 closes a cross-scope gap in the persistent transaction guards. A personal transaction (org_id IS NULL) may reference only wallets owned by its initiating user. An organization transaction may reference only wallets owned by that exact organization and still requires an active membership with can_transact = 1. The rule applies at transaction insertion and again when a transaction enters PENDING or PROCESSING.
+
+The ledger-entry guard applies the same scope rule to every wallet-linked line in a new posting: personal postings may use only the user's personal wallet accounts; organization postings may use only that organization's wallet accounts. Shared system accounts without a wallet link remain available for clearing and platform accounting. Exact reversals remain permitted only against the original posted batch's corresponding account/currency/amount/opposite-direction lines, including after membership revocation.
+
+This prevents an organization member from routing value between their personal wallet and the organization's wallet by setting org_id, even when both wallets are individually accessible to that member. The migration is additive: it introduces stricter triggers and does not rewrite balances, transactions or historical ledger entries.
