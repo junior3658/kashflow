@@ -198,7 +198,7 @@ export function testFinancialPersistentRestart() {
       "INSERT INTO transactions (id, user_id, transaction_type, status, source_wallet_id, amount_minor, fee_minor, currency, provider, description, created_at, updated_at) VALUES ('v10-new-transaction', 'v8-user', 'TRANSFER', 'CREATED', 'v8-wallet', 200, 0, 'USD', 'INTERNAL', 'New v10 transaction', ?, ?)"
     ).run(migrationNow, migrationNow);
     assert.equal(
-      (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v9-new-transaction' AND event_type = 'TRANSACTION_CREATED'").get() as {count:number}).count,
+      (migrationDb.prepare("SELECT COUNT(*) AS count FROM financial_lifecycle_events WHERE transaction_id = 'v10-new-transaction' AND event_type = 'TRANSACTION_CREATED'").get() as {count:number}).count,
       1,
     );
     assert.equal(
