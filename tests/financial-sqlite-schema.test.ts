@@ -391,13 +391,13 @@ export function testFinancialSqliteSchema() {
     assert.equal(invalidReversalPostedAt, null);
     console.log('✓ A reversal must exactly invert every original ledger line before insertion.');
 
-    addTransaction({ id: 'tx-unbalanced', destinationWalletId: null, amount: 100 });
+    addTransaction({ id: 'tx-unbalanced', destinationWalletId: 'wallet-b', amount: 100 });
     sql.prepare("UPDATE transactions SET status = 'PENDING' WHERE id = 'tx-unbalanced'").run();
     sql.prepare("INSERT INTO wallet_reservations (transaction_id, wallet_id, currency, amount_minor, status, created_at, updated_at) VALUES ('tx-unbalanced', 'wallet-a', 'USD', 100, 'ACTIVE', ?, ?)").run(now, now);
     sql.prepare("UPDATE transactions SET status = 'PROCESSING' WHERE id = 'tx-unbalanced'").run();
     addBatch('batch-unbalanced', 'tx-unbalanced', 'POSTING', 100);
     addEntry('entry-unbalanced-debit', 'batch-unbalanced', 'account-wallet-a', 'DEBIT', 100);
-    addEntry('entry-unbalanced-credit', 'batch-unbalanced', 'account-cash', 'CREDIT', 99);
+    addEntry('entry-unbalanced-credit', 'batch-unbalanced', 'account-wallet-b', 'CREDIT', 99);
     assert.throws(
       () => sql.prepare("UPDATE ledger_batches SET posted_at = ? WHERE id = 'batch-unbalanced'").run(now),
       /ledger credit total does not match entries/,
