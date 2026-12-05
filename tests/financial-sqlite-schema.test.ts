@@ -400,9 +400,9 @@ export function testFinancialSqliteSchema() {
     addEntry('entry-unbalanced-credit', 'batch-unbalanced', 'account-wallet-b', 'CREDIT', 99);
     assert.throws(
       () => sql.prepare("UPDATE ledger_batches SET posted_at = ? WHERE id = 'batch-unbalanced'").run(now),
-      /ledger credit total does not match entries/,
+      /internal transfer credit must match the transaction destination wallet and amount/,
     );
-    console.log('✓ SQLite refuses to post unbalanced entry totals.');
+    console.log('✓ SQLite rejects an internal transfer whose destination-wallet credit differs from the transaction amount.');
 
     addTransaction({ id: 'tx-posting-amount-mismatch', destinationWalletId: null, amount: 100, fee: 5 });
     sql.prepare("UPDATE transactions SET status = 'PENDING' WHERE id = 'tx-posting-amount-mismatch'").run();
