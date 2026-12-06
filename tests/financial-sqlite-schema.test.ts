@@ -416,14 +416,14 @@ export function testFinancialSqliteSchema() {
     ).get();
     assert.throws(
       () => sql.prepare("UPDATE ledger_batches SET posted_at = ? WHERE id = 'batch-posting-amount-mismatch'").run(now),
-      /posting batch totals must equal transaction amount plus fee/,
+      /internal transfer posting requires distinct wallets and zero fee/,
     );
     assert.deepEqual(
       sql.prepare("SELECT internal_balance_minor, pending_debits_minor FROM wallets WHERE id = 'wallet-a'").get(),
       walletBeforeMismatchedPosting,
     );
     sql.prepare("UPDATE transactions SET status = 'FAILED' WHERE id = 'tx-posting-amount-mismatch'").run();
-    console.log('✓ SQLite rejects balanced postings whose amount does not match the transaction intent and fee.');
+    console.log('✓ SQLite rejects fee-bearing internal transfer postings before generic batch-total validation.');
 
     addTransaction({ id: 'tx-shwary', provider: 'SHWARY', destinationWalletId: null, amount: 250 });
     sql.prepare("UPDATE transactions SET status = 'PENDING' WHERE id = 'tx-shwary'").run();
