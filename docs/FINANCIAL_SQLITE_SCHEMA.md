@@ -191,3 +191,8 @@ The regression scenarios cover:
 - Two simultaneous refund retries for one completed transfer: both callers may observe REFUNDED, but exactly one posted reversal batch and one immutable refund audit event may exist.
 
 The worker harness is included in the regular `npm test` runner. Adding the regression cases does not itself prove they pass; the CI run for the resulting branch commit must be observed before treating the concurrency guarantees as validated. The test uses a disposable file-backed database and does not touch a production or developer database.
+
+
+## Concurrency test worker runtime
+
+The multi-connection concurrency suite starts ESM `.mjs` worker threads that import the TypeScript financial repository. Each worker explicitly registers `tsx/esm` through `execArgv`; the parent `tsx` CLI registration is not inherited as an ESM loader by worker threads. This keeps the worker test on the same TypeScript source while ensuring the module loader is initialized inside each worker. The test must still be executed in CI to validate this runtime configuration.
