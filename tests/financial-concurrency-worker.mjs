@@ -1,6 +1,11 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { register } from 'node:module';
 import Database from 'better-sqlite3';
-import { FinancialRepository } from '../src/backend/financial/repository.ts';
+
+// Register the TypeScript ESM loader inside this worker before importing TS.
+// Worker threads do not reliably inherit the parent's tsx CLI loader hooks.
+register('tsx/esm', import.meta.url);
+const { FinancialRepository } = await import('../src/backend/financial/repository.ts');
 
 if (!parentPort) {
   throw new Error('Financial concurrency worker requires a parent message port.');
