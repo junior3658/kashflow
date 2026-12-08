@@ -195,4 +195,4 @@ The worker harness is included in the regular `npm test` runner. Adding the regr
 
 ## Concurrency test worker runtime
 
-The multi-connection concurrency suite starts ESM `.mjs` worker threads that import the TypeScript financial repository. Each worker explicitly registers `tsx/esm` through `execArgv`; the parent `tsx` CLI registration is not inherited as an ESM loader by worker threads. This keeps the worker test on the same TypeScript source while ensuring the module loader is initialized inside each worker. The test must still be executed in CI to validate this runtime configuration.
+The multi-connection concurrency suite starts ESM `.mjs` worker threads that import the TypeScript financial repository. Each worker registers `tsx/esm` with Node's `node:module.register()` API before dynamically importing the TypeScript repository. This initializes the loader in the worker itself instead of relying on loader flags inherited from the parent process. The test must still be executed in CI to validate this runtime configuration.
