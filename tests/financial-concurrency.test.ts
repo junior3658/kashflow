@@ -22,10 +22,6 @@ function runConcurrentWorkers(databasePath: string, tasks: WorkerTask[]): Promis
   const slots = tasks.map((task) => {
     const worker = new Worker(new URL('./financial-concurrency-worker.mjs', import.meta.url), {
       workerData: { databasePath, ...task },
-      // The worker is an ESM .mjs entrypoint importing TypeScript source. Register
-      // TSX's ESM loader explicitly in each worker; the parent tsx CLI hooks do
-      // not automatically provide an ESM loader to worker threads.
-      execArgv: ['--import', 'tsx/esm'],
     });
 
     let readySeen = false;
