@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 
 // Register the TypeScript ESM loader inside this worker before importing TS.
 // Worker threads do not reliably inherit the parent's tsx CLI loader hooks.
-register('tsx/esm', import.meta.url);
+register();
 const { FinancialRepository } = await import('../src/backend/financial/repository.ts');
 
 if (!parentPort) {
