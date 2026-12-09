@@ -1,5 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { register } from 'node:module';
+import { register } from 'tsx/esm/api';
 import Database from 'better-sqlite3';
 
 // Register the TypeScript ESM loader inside this worker before importing TS.
