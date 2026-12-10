@@ -205,6 +205,49 @@ export async function testFinancialConcurrentConnections() {
       1,
     );
 
+    // Two distinct transactions deliberately share one destination wallet.
+    // Their reversals contend on that wallet and must serialize without overspending.
+    const sharedDestinationDrafts = [
+      repository.createInternalTransferDraft({
+        userId: 'user-race', sourceWalletId: 'race-source',
+        destinationWalletId: 'race-destination-a', amountMinor: 100,
+        currency: 'USD', description: 'Shared destination refund A',
+        idempotencyKey: 'shared-destination-refund-a',
+      }),
+      repository.createInternalTransferDraft({
+        userId: 'user-race', sourceWalletId: 'race-source',
+        destinationWalletId: 'race-destination-a', amountMinor: 100,
+        currency: 'USD', description: 'Shared destination refund B',
+        idempotencyKey: 'shared-destination-refund-b',
+      }),
+    ];
+    for (const draft of sharedDestinationDrafts) {
+      repository.markInternalTransactionPending(draft.id, 'user-race');
+      assert.equal(repository.executeInternalTransfer(draft.id, 'user-race').status, 'SUCCEEDED');
+    }
+    assert.equal(
+      (sql.prepare("SELECT internal_balance_minor FROM wallets WHERE id = 'race-destination-a'").get() as { internal_balance_minor: number }).internal_balance_minor,
+      200,
+    );
+    const sharedDestinationRefunds = await runConcurrentWorkers(filename, sharedDestinationDrafts.map((draft) => ({
+      operation: 'refund' as const,
+      transactionId: draft.id,
+      userId: 'user-race',
+      reason: 'Concurrent refunds sharing destination wallet',
+    })));
+    assert.equal(sharedDestinationRefunds.every((result) => result.ok && result.status === 'REFUNDED'), true);
+    for (const draft of sharedDestinationDrafts) {
+      assert.equal(
+        (sql.prepare("SELECT COUNT(*) AS count FROM ledger_batches WHERE transaction_id = ? AND batch_type = 'REVERSAL' AND posted_at IS NOT NULL").get(draft.id) as { count: number }).count,
+        1,
+      );
+    }
+    assert.equal(
+      (sql.prepare("SELECT internal_balance_minor FROM wallets WHERE id = 'race-destination-a'").get() as { internal_balance_minor: number }).internal_balance_minor,
+      0,
+    );
+    console.log('✓ Distinct concurrent refunds sharing one destination wallet serialize and restore exact balances.');
+
     const restoredBalances = sql.prepare(
       "SELECT id, internal_balance_minor, pending_debits_minor FROM wallets WHERE id IN ('race-source', 'race-destination-a', 'race-destination-b') ORDER BY id"
     ).all() as Array<{ id: string; internal_balance_minor: number; pending_debits_minor: number }>;
