@@ -6,7 +6,6 @@
 import { Router, Request, Response } from 'express';
 import { db } from './db';
 import { WalletService } from './wallets';
-import { TransactionEngine } from './transactions';
 import { shwaryAdapter } from './providers/shwary';
 import { CurrencyExchangeService } from './providers/exchange';
 import { CryptoSimulationService } from './providers/crypto';
@@ -215,22 +214,23 @@ apiRouter.post('/transfers/draft', (req: Request, res: Response) => {
     if (!ownedWallet || (ownedWallet.type !== 'PERSONAL' && ownedWallet.type !== 'BUSINESS')) {
       return res.status(403).json({ error: 'Source wallet is not available to this account.' });
     }
-    const draft = TransactionEngine.createDraft({
+    const repository = getFinancialRepository();
+    const description = `Transfer to ${typeof recipientName === 'string' ? recipientName.slice(0, 100) : 'Beneficiary'}`;
+    const draft = repository.createInternalTransferDraft({
       idempotencyKey,
       userId,
       orgId: ownedWallet.type === 'BUSINESS' ? currentOrgId : undefined,
-      type: 'TRANSFER',
       sourceWalletId: ownedWallet.id,
       destinationWalletId: destinationWalletId.trim(),
-      amount: amountCents,
+      amountMinor: amountCents,
       currency: 'USD',
-      recipientName: typeof recipientName === 'string' ? recipientName.slice(0, 100) : 'Beneficiary',
-      recipientAccount: typeof recipientAccount === 'string' ? recipientAccount.slice(0, 160) : undefined,
-      provider: 'INTERNAL',
-      description: `Transfer to ${typeof recipientName === 'string' ? recipientName.slice(0, 100) : 'Beneficiary'}`,
+      description,
+      metadata: {
+        recipientName: typeof recipientName === 'string' ? recipientName.slice(0, 100) : 'Beneficiary',
+      },
     });
     const pendingDraft = draft.status === 'CREATED'
-      ? TransactionEngine.markPending(draft.id, userId)
+      ? repository.markInternalTransactionPending(draft.id, userId)
       : draft;
     res.status(201).json({ draft: pendingDraft });
   } catch (err: any) {
@@ -243,7 +243,7 @@ apiRouter.post('/transfers/:id/confirm', (req: Request, res: Response) => {
     const userId = (req as any).userId as string;
     const existing = getFinancialRepository().getTransactionForUser(req.params.id, userId);
     if (!existing) return res.status(404).json({ error: 'Transaction not found.' });
-    const tx = TransactionEngine.executeTransaction(req.params.id, userId);
+    const tx = getFinancialRepository().executeInternalTransfer(req.params.id, userId);
     res.json({ success: true, transaction: tx });
   } catch (err: any) {
     res.status(400).json({ error: err.message });
@@ -269,7 +269,7 @@ apiRouter.post('/transfers/:id/cancel', (req: Request, res: Response) => {
     const existing = getFinancialRepository().getTransactionForUser(req.params.id, userId);
     if (!existing) return res.status(404).json({ error: 'Transaction not found.' });
     const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'User cancelled';
-    const tx = TransactionEngine.cancelTransaction(req.params.id, reason, userId);
+    const tx = getFinancialRepository().cancelInternalTransaction(req.params.id, userId, reason);
     res.json({ success: true, transaction: tx });
   } catch (err: any) {
     res.status(400).json({ error: err.message });
