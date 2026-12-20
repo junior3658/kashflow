@@ -134,11 +134,9 @@ apiRouter.get('/wallets', (req: Request, res: Response) => {
   } catch (error) {
     return res.status(403).json({ error: error instanceof Error ? error.message : 'Wallet access denied.' });
   }
-  // Legacy demo data remains read-only fallback for personal accounts not provisioned
-  // in the financial database. Business wallets never fall back to the in-memory map.
-  if (type !== 'BUSINESS' && wallets.length === 0) {
-    wallets = WalletService.getWalletsByOwner(ownerId, walletType);
-  }
+  // Authenticated accounts read financial wallets exclusively from SQLite.
+  // Demo balances must use an explicitly separate demo endpoint/context and must
+  // never appear as a fallback when a real account has no provisioned wallet.
   const consolidated = WalletService.getConsolidatedNetWorthUsd(ownerId, wallets);
   const hasSimulatedWallets = wallets.some((wallet) => wallet.isSimulated === true);
   const hasLegacyUnverifiedWallets = wallets.some((wallet) => wallet.isSimulated === undefined);
